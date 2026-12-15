@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import {OUTDOOR_LOOK} from './look-preset.js?v=look6';
+import {OUTDOOR_LOOK} from './look-preset.js?v=cinematic1';
 import {GLTFLoader} from '../vendor/loaders/GLTFLoader.js';
 import {configureOutdoorAssets, outdoorAsset} from './vendor/assets.js';
 import {preloadArchitecture, applyPaintedArchitecture} from './vendor/painted-architecture.js';

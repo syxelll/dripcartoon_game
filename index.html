@@ -1,30 +1,94 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>DRIPCARTOON — Fight Club</title>
-  <link rel="stylesheet" href="style.css?v=jump16">
+  <link rel="icon" href="assets/portraits/rider.png">
+  <link rel="preload" href="assets/fonts/russo.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="style.css?v=rider1">
 </head>
-<body>
-  <header><a class="brand" href="./">DRIP<span>↯</span>CARTOON</a><span class="tag">FIGHT CLUB / PROTOTYPE 01</span><button id="fullscreen" title="На весь экран" aria-label="На весь экран">⛶</button><button id="sound" aria-pressed="false">ЗВУК: ВЫКЛ</button></header>
-  <main>
-    <div class="heading"><div><p class="eyebrow">UNDERGROUND FIGHTING SERIES</p><h1>СТИЛЬ РЕШАЕТ.<br><em>УДАР ДОКАЗЫВАЕТ.</em></h1></div><p class="intro">Неоновая арена. Один победитель.<br>Два персонажа Dripcartoon.<br>Выбирай бойца и выходи на арену.</p></div>
-    <section class="game" aria-label="Арена файтинга">
-      <canvas id="arena" width="1200" height="650" aria-label="Боевая арена"></canvas>
-      <div class="hud"><div class="fighter-info"><div><b id="name1">Персонаж 1</b><span>PLAYER 1</span></div><div class="health"><i id="hp1"></i></div><div id="wins1" class="wins">○ ○</div></div><div class="clock"><strong id="timer">60</strong><span id="round">РАУНД 1</span></div><div class="fighter-info right"><div><b id="name2">Бомж</b><span id="opponent-label">CPU</span></div><div class="health"><i id="hp2"></i></div><div id="wins2" class="wins">○ ○</div></div></div>
-      <div class="combat-badge">DRIP // FIGHT NIGHT</div><div id="combo1" class="combo-display"><strong>1</strong><div><b>HITS</b><span class="combo-damage">0 УРОНА</span></div></div><div id="combo2" class="combo-display right-combo"><strong>1</strong><div><b>HITS</b><span class="combo-damage">0 УРОНА</span></div></div><div class="arena-label">УЛИЦА <span>///</span> DRIPCARTOON</div>
-      <div id="overlay" class="overlay"><p id="overlay-kicker">ДО ДВУХ ПОБЕД</p><h2 id="overlay-title">ГОТОВ К БОЮ?</h2><p id="overlay-copy">Держи дистанцию. Лови момент. Забирай раунд.</p><button id="start">НАЧАТЬ БОЙ <span>↗</span></button></div>
-      <div id="announcement" aria-live="polite"></div>
-      <button id="pause" title="Пауза (Esc)">Ⅱ</button>
-    </section>
-    <div class="touch" aria-label="Сенсорное управление"><div class="move-pad"><button data-key="a" aria-label="Влево">◀</button><button data-key="d" aria-label="Вправо">▶</button><button data-key="w" aria-label="Прыжок">ПРЫЖОК ↑</button><button data-key="s" aria-label="Присесть">ПРИСЕСТЬ ↓</button></div><div class="action-pad"><button data-key="j">УДАР</button><button data-key="k">НОГА</button><button data-key="l">БЛОК</button></div></div>
-    <details class="game-options" open><summary>Бойцы и арена <span>⌄</span></summary>
-    <section class="selection" aria-label="Выбор бойцов"><label>ЛОКАЦИЯ<select id="stage" aria-label="Локация"></select></label><label>ИГРОК 1<select id="fighter1"><option value="character1">Персонаж 1</option><option value="bomzh">Бомж</option></select></label><span>VS</span><label>СОПЕРНИК<select id="fighter2"><option value="bomzh">Бомж</option><option value="character1">Персонаж 1</option></select></label><p>Быстро нажимай J: Jab → Cross → Uppercut. Апперкот завершает серию. W + J/K — удар в прыжке. S — присесть, S + K — нижний удар.</p></section>
-    <section class="bottom"><div class="controls"><p class="eyebrow">ТВОЙ АРСЕНАЛ</p><div class="keys"><span><kbd>A</kbd><kbd>D</kbd> Движение</span><span><kbd>W</kbd> Прыжок</span><span><kbd>S</kbd> Присесть</span><span><kbd>J</kbd> Удар рукой</span><span><kbd>K</kbd> Удар ногой</span><span><kbd>L</kbd> Блок</span></div><p class="hint">Второй игрок: ← → · ↑ прыжок · ↓ присесть · 1 рука · 2 нога · 3 блок. Esc — пауза.</p></div><label class="mode">СОПЕРНИК<select id="mode"><option value="cpu">Компьютер</option><option value="local">Второй игрок</option></select></label><button id="restart">НОВЫЙ МАТЧ ↻</button></section>
-
-    </details>
-    <footer><span>01 / OUTDOOR ARENA</span><span>БРАУЗЕРНЫЙ 3D-ПРОТОТИП · ДВА БОЙЦА / DRIPCARTOON</span></footer>
-  </main>
-  <script type="module" src="game.js?v=jump16"></script>
+<body data-state="loading">
+<main aria-label="Файтинг Dripcartoon">
+  <canvas id="arena" aria-label="Боевая арена"></canvas>
+  <img hidden data-fighter="character1" src="./assets/portraits/character1.png" alt="">
+  <header>
+    <h1>DRIP<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 1H6L3 14h6L7 24 22 8h-9l5-7Z"/></svg><span>CARTOON</span></h1>
+    <nav aria-label="Настройки">
+      <button id="help" aria-label="Управление" title="Управление"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2M18 9h.2M6 12h.2m3.8 0h.2m3.8 0h.2M18 12h.2M8 15h8"/></svg><span>Управление</span></button>
+      <button id="sound" aria-label="Звук" aria-pressed="false" title="Звук"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 5 9H2v6h3l6 5Z"/><path class="mute" d="m16 10 5 5m-5 0 5-5"/><path class="loud" d="M15 8a6 6 0 0 1 0 8m3-11a9 9 0 0 1 0 14"/></svg></button>
+      <button id="fullscreen" title="На весь экран" aria-label="На весь экран"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+      <button id="pause" title="Пауза (Esc)" aria-label="Пауза"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button>
+    </nav>
+  </header>
+  <section class="hud" aria-label="Счёт">
+    <div class="fighter p1">
+        <label class="identity">
+          <span class="portrait"><img data-fighter="rider" src="./assets/portraits/rider.png" id="portrait1" alt=""></span>
+          <span class="name" id="name1">Моноколёсник</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          <span class="player" >P1</span>
+          <select id="fighter1" aria-label="Боец 1"></select>
+        </label>
+        <div class="health"><i id="trail1"></i><i id="hp1"></i></div>
+        <div class="stats"><div id="wins1" class="wins"><i></i><i></i></div><b id="life1">100</b></div>
+        <div id="combo1" class="combo"><strong></strong><span></span></div>
+      </div>
+    <div class="clock"><strong id="timer">60</strong><span id="round">Раунд 1</span></div>
+    <div class="fighter p2">
+        <label class="identity">
+          <span class="portrait"><img data-fighter="bomzh" src="./assets/portraits/bomzh.png" id="portrait2" alt=""></span>
+          <span class="name" id="name2">Бомж</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          <span class="player" id="opponent-label">CPU</span>
+          <select id="fighter2" aria-label="Боец 2"></select>
+        </label>
+        <div class="health"><i id="trail2"></i><i id="hp2"></i></div>
+        <div class="stats"><div id="wins2" class="wins"><i></i><i></i></div><b id="life2">100</b></div>
+        <div id="combo2" class="combo"><strong></strong><span></span></div>
+      </div>
+  </section>
+  <div id="vs" aria-hidden="true">VS</div>
+  <section id="selection" aria-label="Параметры матча">
+    <label class="choice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+      <span>Арена<b id="stageTitle">Крыши Москвы</b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      <select id="stage" aria-label="Арена"></select>
+    </label>
+    <button id="start" class="primary">Начать бой <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 6 7-6 7m9-14 6 7-6 7"/></svg></button>
+    <label class="choice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h8c3 0 4 2 5 6l1 5c0 2-2 3-4 1l-3-3H9l-3 3c-2 2-4 1-4-1l1-5c1-4 2-6 5-6Z"/><path d="M6 11h4m-2-2v4m7-1h.2M18 10h.2"/></svg>
+      <span>Соперник<b id="modeTitle">Компьютер</b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      <select id="mode" aria-label="Соперник"><option value="cpu">Компьютер</option><option value="local">Второй игрок</option></select>
+    </label>
+  </section>
+  <div id="announcement" aria-live="polite"></div>
+  <button id="skip">Пропустить <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 6 7-6 7m9-14 6 7-6 7"/></svg></button>
+  <div class="touch" aria-label="Сенсорное управление">
+    <div><button data-key="w" aria-label="Прыжок">↑</button><button data-key="a" aria-label="Влево">←</button><button data-key="s" aria-label="Присесть">↓</button><button data-key="d" aria-label="Вправо">→</button></div>
+    <div><button data-key="q">Уклон</button><button data-key="e">Бросок</button><button data-key="l">Блок</button><button data-key="j">Рука</button><button data-key="k">Нога</button></div>
+  </div>
+  <section id="overlay">
+    <h2 id="result">Пауза</h2>
+    <button id="resume" class="primary">Продолжить</button>
+    <button id="restart">Выбор бойцов</button>
+  </section>
+  <div id="loading" role="status"><div class="loader"></div><span>Загружаем арену</span><button hidden>Повторить</button></div>
+  <dialog id="instructions" aria-labelledby="controls-title">
+    <form method="dialog"><h2 id="controls-title">Управление</h2><button aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m-12 0L18 6"/></svg></button></form>
+    <table><thead><tr><th>Действие</th><th>Игрок 1</th><th>Игрок 2</th></tr></thead>
+    <tbody>
+      <tr><td>Движение</td><td>A / D</td><td>← / →</td></tr>
+      <tr><td>Прыжок / присед</td><td>W / S</td><td>↑ / ↓</td></tr>
+      <tr><td>Удар рукой</td><td>J</td><td>1</td></tr>
+      <tr><td>Удар ногой</td><td>K</td><td>2</td></tr>
+      <tr><td>Блок</td><td>L</td><td>3</td></tr>
+      <tr><td>Бросок вблизи</td><td>E</td><td>4</td></tr>
+      <tr><td>Уклон от прямого</td><td>Q</td><td>5</td></tr>
+      <tr><td>Моноколёсник<br>Удар колесом</td><td>Вперёд + K</td><td>Вперёд + 2</td></tr>
+    </tbody></table>
+    <p>Три быстрых удара рукой завершают серию апперкотом. Ударь в прыжке или из приседа, чтобы сменить высоту атаки.</p>
+    <p>Матч до двух побед. Пробел пропускает интро. Esc ставит бой на паузу.</p>
+  </dialog>
+</main>
+<script type="module" src="./game.js?v=rider1"></script>
 </body>
 </html>

@@ -1,9 +1,10 @@
 // Each physical tap can buffer one more punch, at most two punches ahead.
 export const ATTACKS = {
   punch: { duration: .32, active: .10, end: .19, reach: 108, damage: 8, cooldown: .38 },
-  kick: { duration: .55, active: .20, end: .32, reach: 153, damage: 13, cooldown: .65 },
-  jumpKick:{duration:.6,active:.18,end:.38,reach:155,damage:15,cooldown:.7},
-  crouchKick:{duration:.44,active:.12,end:.28,reach:140,damage:10,cooldown:.54}
+  kick: { duration: .55, active: .26, end: .36, reach: 153, damage: 13, cooldown: .65 },
+  wheel: { duration: .62, active: .19, end: .31, reach: 108, damage: 14, cooldown: .84 },
+  jumpKick:{duration:.6,active:.35,end:.50,reach:155,damage:15,cooldown:.7},
+  crouchKick:{duration:.44,active:.16,end:.28,reach:140,damage:10,cooldown:.54}
 };
 export const PUNCH_LINK_TIME = .24;
 export function startAttack(f, type) {
@@ -52,5 +53,6 @@ export function finishAttack(f) {
 
 export function attackStats(a) {
   const stats=ATTACKS[a.type];
-  return a.finisher ? {...stats,duration:a.duration,active:a.duration*.4,end:a.duration*.65} : stats;
+  // The uppercut spends its first 12 frames winding up before the rising blow.
+  return a.finisher ? {...stats,duration:a.duration,active:a.duration*.65,end:a.duration*.78} : stats;
 }

@@ -1,92 +1,250 @@
-import {createCombatEffects} from './combat-effects.js?v=jump16';
-import {loadKitayGorod} from './kitay-gorod.js?v=jump16';
 import * as THREE from './vendor/three.module.js';
-import {OUTDOOR_LOOK} from './outdoor/look-preset.js?v=jump16';
-import { loadCharacters, FIGHTER_WORLD_UNITS } from './character.js?v=jump16';
-import { loadOutdoorTemplates, createOutdoorWorld, createReferenceLook, OUTDOOR_LOCATIONS } from './outdoor/environment.js?v=jump16';
+import {createCombatEffects} from './combat-effects.js?v=rider1';
+import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
+import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
+import {OUTDOOR_LOOK} from './outdoor/look-preset.js?v=cinematic1';
+import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=rider1';
+import {loadOutdoorTemplates, createOutdoorWorld, createReferenceLook, OUTDOOR_LOCATIONS} from './outdoor/environment.js?v=cinematic1';
 
-export function createArena(canvas) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  const mobile=matchMedia('(pointer:coarse)').matches;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile?1.25:1.5));
+const STAGE_X = 13;
+const STAGE_Z = .3;
+const toWorldX = x => STAGE_X + (x - 600) / FIGHTER_WORLD_UNITS;
+
+async function loadIntroCamera() {
+  const response = await fetch(THREE.DefaultLoadingManager.resolveURL('./assets/animations/intro-camera.json?v=cinematic1'));
+  if (!response.ok) throw new Error('Intro camera: ' + response.status);
+  const {verticalFov, sourceAspect, near, far, clip} = await response.json();
+  const camera = new THREE.PerspectiveCamera(verticalFov, sourceAspect, near, far);
+  const mount = new THREE.Object3D();
+  const subject = new THREE.Vector3();
+  const rotation = new THREE.Matrix4();
+  const flip = new THREE.Matrix4().makeScale(-1,1,1);
+  const mixer = new THREE.AnimationMixer(mount);
+  const action = mixer.clipAction(THREE.AnimationClip.parse(clip));
+  action.setLoop(THREE.LoopOnce, 1).play();
+  action.clampWhenFinished = true;
+  return (model, time, aspect) => {
+    // The exported lens and the animated pose share the armature's coordinate space.
+    action.time = Math.min(time, clip.duration);
+    mixer.update(0);
+    model.mesh.localToWorld(camera.position.copy(mount.position));
+    rotation.makeRotationFromQuaternion(mount.quaternion).premultiply(model.mesh.matrixWorld);
+    // Mirror the camera with the orange fighter in the right slot, keeping a right-handed view.
+    if (model.root.scale.x < 0) rotation.multiply(flip);
+    rotation.extractRotation(rotation);
+    camera.quaternion.setFromRotationMatrix(rotation);
+    if (camera.aspect !== aspect) {
+      camera.aspect = aspect;
+      camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(
+        Math.tan(THREE.MathUtils.degToRad(verticalFov / 2)) * Math.min(1.65, Math.max(1, sourceAspect / aspect))
+      ));
+    }
+    camera.updateProjectionMatrix();
+    if (aspect < 1.1) {
+      // Preserve the Blender transform and lens motion, sliding the portrait crop
+      // when the final pan opens up the empty half of the widescreen frame.
+      camera.updateMatrixWorld();
+      model.head.getWorldPosition(subject).project(camera);
+      const margin = THREE.MathUtils.clamp(aspect * .55, .17, .6);
+      camera.projectionMatrix.elements[8] += subject.x - THREE.MathUtils.clamp(subject.x,-margin,margin);
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    }
+    return camera;
+  };
+}
+
+export function createArena(canvas,initialCharacters) {
+  const mobile = matchMedia('(pointer:coarse)').matches;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.25 : 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = OUTDOOR_LOOK.settings.exposure;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+
   const scene = new THREE.Scene();
-  const combatEffects=createCombatEffects(scene,{mobile});
-  const camera = new THREE.PerspectiveCamera(43, 1200/650, .1, 160);
-  const STAGE_X = 13, STAGE_Z = .3;
+  const bounce = new THREE.DirectionalLight('#d8ecff',1.5);
+  bounce.position.set(-4,3,8);
+  scene.add(bounce);
+  const effects = createCombatEffects(scene, {mobile});
+  const camera = new THREE.PerspectiveCamera(40, 16/9, .06, 160);
+  const target = new THREE.Vector3();
   const actorLayer = new THREE.Group();
-  actorLayer.position.set(STAGE_X, .015, STAGE_Z);scene.add(actorLayer);
-  let world, look, kitay, kitayLoading, stageKind = 'street';
-  const requestedStage=new URLSearchParams(location.search).get('stage');
-  let daylightBackground,daylightFog;
-  const locations=[...OUTDOOR_LOCATIONS,{id:'kitay-gorod',name:'Китай-город · ночь'}];
-  const environmentReady = loadOutdoorTemplates({assetBase:'./assets/outdoor/'}).then(async templates => {
-    look = createReferenceLook(scene, renderer, templates, {shadowSize:mobile?1024:2048,samples:mobile?0:2});
-    world = createOutdoorWorld(templates, {radius:0,sectionForIndex:()=>stageKind,foreground:true,fire:true,wind:true});
-    scene.add(world.root);
-    world.update({x:STAGE_X,time:0,dt:0,camera});
-    look.follow(STAGE_X);
-    look.resize(canvas.clientWidth,canvas.clientHeight);
-    canvas.dataset.environment = 'ready';
-    canvas.dataset.stage = stageKind;
-    daylightBackground=scene.background;daylightFog=scene.fog;
-    if(requestedStage==='kitay-gorod')await setStage(requestedStage);
-  });
+  actorLayer.position.set(STAGE_X,.015,STAGE_Z);
+  scene.add(actorLayer);
+  const locations = [
+    {id:'rooftop', name:'Крыши Москвы'},
+    {id:'kitay-gorod', name:'Китай-город · ночь'},
+    ...OUTDOOR_LOCATIONS
+  ];
+  let models = [], introCamera, stageKind;
+  let rooftop, world, look, kitay, daylightBackground, daylightFog;
+  let width = 0, height = 0, lastAnimationTime = 0;
+  let cameraDistance = 0, focusX = STAGE_X, focusY = 1;
+
   async function setStage(kind) {
-    if (!world || !locations.some(stage=>stage.id===kind)) return;
-    if(kind==='kitay-gorod'){
-      kitayLoading ||= loadKitayGorod({mobile,x:STAGE_X});
-      kitay ||= await kitayLoading.catch(error=>{kitayLoading=null;throw error});
-      if(!kitay.root.parent)scene.add(kitay.root);
+    if (!locations.some(stage => stage.id === kind)) throw new Error('Unknown arena: ' + kind);
+    const night = kind === 'kitay-gorod';
+    const onRoof = kind === 'rooftop';
+    const outdoors = !night && !onRoof;
+    if (night && !kitay) {
+      kitay = await loadKitayGorod({mobile,x:STAGE_X});
+      scene.add(kitay.root);
     }
-    stageKind=kind;
-    const night=kind==='kitay-gorod';
-    world.root.visible=!night;look.sun.visible=!night;look.ambient.visible=!night;
-    if(kitay)kitay.root.visible=night;
-    scene.background=night?new THREE.Color('#15171a'):daylightBackground;
-    scene.fog=night?null:daylightFog;
-    renderer.toneMappingExposure=night?1.08:OUTDOOR_LOOK.settings.exposure;
-    if(!night)world.update({x:STAGE_X,time:0,dt:0,camera});
-    canvas.dataset.stage=kind;
+    if (onRoof && !rooftop) {
+      rooftop = await createRooftop(STAGE_X,mobile);
+      scene.add(rooftop.root);
+    }
+    if (outdoors && !world) {
+      const templates = await loadOutdoorTemplates({assetBase:'./assets/outdoor/'});
+      look = createReferenceLook(scene,renderer,templates,{shadowSize:mobile?1024:2048,samples:mobile?0:2});
+      look.post.enabled = !mobile;
+      look.resize(canvas.clientWidth,canvas.clientHeight);
+      daylightBackground = scene.background;
+      daylightFog = scene.fog;
+      world = createOutdoorWorld(templates, {
+        radius:0, sectionForIndex:()=>stageKind, foreground:false, fire:false, wind:true, lowQuality:mobile
+      });
+      scene.add(world.root);
+    }
+    stageKind = kind;
+    bounce.visible = outdoors;
+    if (rooftop) rooftop.root.visible = onRoof;
+    if (kitay) kitay.root.visible = night;
+    if (world) {
+      world.root.visible = look.sun.visible = look.ambient.visible = outdoors;
+      if (outdoors) world.update({x:STAGE_X,camera});
+    }
+    actorLayer.position.z = night ? .9 : STAGE_Z;
+    scene.background = onRoof ? rooftop.sky : night ? new THREE.Color('#101d2e') : daylightBackground;
+    scene.fog = outdoors ? daylightFog : null;
+    renderer.toneMappingExposure = onRoof ? 1.12 : night ? 1.08 : OUTDOOR_LOOK.settings.exposure;
+    cameraDistance = 0;
+    canvas.dataset.environment = 'ready';
+    canvas.dataset.stage = kind;
   }
-  let models = [];
+
   async function setCharacters(ids) {
     const loaded = await loadCharacters(actorLayer, ids);
-    for (const model of models) { model.dispose(); actorLayer.remove(model.root); }
+    for (const model of models) {
+      model.dispose();
+      actorLayer.remove(model.root);
+    }
     models = loaded;
     canvas.dataset.character = 'ready';
   }
-  const ready = Promise.all([environmentReady, setCharacters(['character1', 'bomzh'])]);
-  const sparkMaterial = new THREE.MeshBasicMaterial({color:'#ceff51'});
-  const sparks = Array.from({length:64},()=>{const s=new THREE.Mesh(new THREE.BoxGeometry(.045,.045,.045),sparkMaterial);scene.add(s);s.visible=false;return s;});
-  let width=0,height=0,lastAnimationTime=0;
-  function render(fighters,particles,time,shake,floor) {
-    const w=canvas.clientWidth,h=canvas.clientHeight;
-    if(w!==width||h!==height){width=w;height=h;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();look?.resize(w,h);}
-    const distance=Math.abs(fighters[0].x-fighters[1].x)/FIGHTER_WORLD_UNITS;
-    const center=(fighters[0].x+fighters[1].x-1200)/(2*FIGHTER_WORLD_UNITS);
-    const night=stageKind==='kitay-gorod';
-    actorLayer.position.z=night?.9:STAGE_Z;
-    const focusHeight=(night?1.15:1.04)+Math.max(0,(floor-Math.min(...fighters.map(f=>f.y)))/FIGHTER_WORLD_UNITS)*.55;
-    const fittingDistance=(distance*.5+.65)/(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect)*1.08;
-    const cameraDistance=Math.max(night?5.1:4.8,distance*.82+1.45,fittingDistance);
-    camera.position.set(STAGE_X+center*.45+Math.sin(time*1.2)*.045+(Math.random()-.5)*shake*.008,focusHeight+cameraDistance*(night ? .04 : 1.1/6.7),STAGE_Z+cameraDistance);
-    camera.lookAt(STAGE_X+center*.65,focusHeight,STAGE_Z);
-    const dt = Math.min(.05, Math.max(0, time - lastAnimationTime));
-    lastAnimationTime = time;
-    models.forEach((model, i) => {model.root.scale.setScalar(night ? .92 : 1);model.update(fighters[i], dt, floor)});
-    combatEffects.update(dt,camera);
-    sparks.forEach((s,i)=>{const p=particles[i];s.visible=!!p;if(p)s.position.set(STAGE_X+(p.x-600)/FIGHTER_WORLD_UNITS,(floor-p.y)/FIGHTER_WORLD_UNITS,STAGE_Z+.4);});
-    if (look && world && !night) {
-      look.follow(STAGE_X+center*.65);
-      world.update({x:STAGE_X+center*.65,time,dt,camera});
-      const target = new THREE.Vector3(STAGE_X+center*.65,focusHeight,STAGE_Z);
-      look.render(camera,target,dt);
-    } else renderer.render(scene,camera);
+
+  const requested = new URLSearchParams(location.search).get('stage');
+  const ready = Promise.all([
+    setStage(locations.find(stage => stage.id === requested)?.id ?? 'rooftop'),
+    setCharacters(initialCharacters),
+    loadIntroCamera().then(value => { introCamera = value; })
+  ]);
+
+  function frameFight(fighters,dt,time,shake,floor,menu) {
+    const night = stageKind === 'kitay-gorod';
+    // A prone rig extends beyond its standing origin. Track the torso on the way down.
+    const points = fighters.map(f => {
+      const prone = f.throwPose ? f.throwPose.framing ?? 0 : f.hp <= 0 ? 1 : Math.min(1,f.getupTime*4);
+      return f.x - f.facing * 98 * prone;
+    });
+    const distance = Math.abs(points[0]-points[1]) / FIGHTER_WORLD_UNITS;
+    const center = toWorldX((points[0]+points[1])/2);
+    const airborne = Math.max(0,(floor-Math.min(fighters[0].y,fighters[1].y))/FIGHTER_WORLD_UNITS);
+    const throwing = !!fighters[0].throwPose;
+    const rising = fighters.some(f=>f.attack?.finisher) ? .22 : 0;
+    const desiredY = (night ? 1.07 : 1.02) + airborne * .59 + rising;
+    const room = throwing ? 1.04 : .68;
+    const fit = (distance*.5 + room) / (Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
+    const desiredDistance = Math.max(menu ? 4.65 : 4.23, fit*1.04, 4.12 + airborne*1.6 + rising*1.65);
+    // Ease the dolly in, but always frame both fighters on a sudden jump or separation.
+    const blend = cameraDistance ? 1-Math.exp(-dt*9) : 1;
+    cameraDistance = Math.max(fit, THREE.MathUtils.lerp(cameraDistance,desiredDistance,blend));
+    focusX = THREE.MathUtils.lerp(focusX,center,blend);
+    if (throwing && camera.aspect < 1) focusX = THREE.MathUtils.clamp(focusX,center-.08,center+.08);
+    focusY = THREE.MathUtils.lerp(focusY,desiredY,blend);
+    const impulse = reducedMotion.matches ? 0 : shake;
+    const orbit = menu && !reducedMotion.matches ? .15*Math.sin(time*.55) : 0;
+    target.set(focusX,focusY,actorLayer.position.z);
+    camera.position.set(
+      focusX+orbit+Math.sin(time*96)*impulse*.009,
+      focusY + cameraDistance*(night ? -.016 : .13) + Math.cos(time*72)*impulse*.004,
+      actorLayer.position.z+cameraDistance-impulse*.011
+    );
+    camera.lookAt(target);
   }
-  return {render, ready, setCharacters, setStage, locations,resetEffects:()=>combatEffects.reset(),hit:(x,y,options)=>combatEffects.hit(new THREE.Vector3(STAGE_X+(x-600)/FIGHTER_WORLD_UNITS,(528-y)/FIGHTER_WORLD_UNITS,(stageKind==='kitay-gorod'?1.25:STAGE_Z+.65)),options)};
+
+  const rideView = new THREE.PerspectiveCamera(42,1,.04,160);
+  function followRider(model,t) {
+    // Open on the front light, then pull out across the direction of travel.
+    const reveal = reducedMotion.matches ? 1 : THREE.MathUtils.smoothstep(t,.12,1.52);
+    const scale = model.root.scale.y;
+    const sign = Math.sign(model.root.scale.x);
+    const yaw = 1.02 - .8*reveal;
+    const distance = (1.42+2.01*reveal)*scale*Math.max(1,.69/camera.aspect);
+    model.root.getWorldPosition(target);
+    target.y += (.44+.51*reveal)*scale;
+    target.x += .09*sign;
+    rideView.position.set(target.x+sign*Math.sin(yaw)*distance,
+      target.y+.08-.12*reveal,target.z+Math.cos(yaw)*distance);
+    rideView.aspect = camera.aspect;
+    rideView.updateProjectionMatrix();
+    rideView.lookAt(target);
+    rideView.rotateZ(.09*sign*(1-reveal));
+    return rideView;
+  }
+
+  function render(fighters,time,shake,floor,introTime,menu) {
+    const w=canvas.clientWidth, h=canvas.clientHeight;
+    if (!w || !h) return;
+    if (w !== width || h !== height) {
+      width=w;
+      height=h;
+      renderer.setSize(w,h,false);
+      camera.aspect=w/h;
+      camera.updateProjectionMatrix();
+      cameraDistance=0;
+      look?.resize(w,h);
+    }
+    const dt = Math.min(.067, Math.max(0,time-lastAnimationTime));
+    lastAnimationTime=time;
+    const star = introTime == null ? null : models.find(model => model.introDuration > 0);
+    models.forEach((model,i) => {
+      model.root.scale.setScalar(stageKind==='kitay-gorod' ? .92 : 1);
+      model.root.visible = !star || model===star;
+      model.update(fighters[i],dt,floor,model===star ? introTime : null);
+    });
+    frameFight(fighters,dt,time,shake,floor,menu);
+    const view = !star ? camera : star.id==='rider' ? followRider(star,introTime)
+      : introCamera(star,introTime,camera.aspect);
+    effects.update(dt,view);
+    if (stageKind === 'rooftop') {
+      rooftop.update(reducedMotion.matches ? 0 : time,view);
+      renderer.render(scene,view);
+    } else if (stageKind === 'kitay-gorod') {
+      kitay.update?.(time);
+      renderer.render(scene,view);
+    } else {
+      look.follow(focusX);
+      world.update({x:focusX,time,dt,camera:view});
+      if (star) {
+        target.setFromMatrixPosition(star.root.matrixWorld);
+        target.y += 1;
+      }
+      look.render(view,target,dt);
+    }
+  }
+
+  return {
+    render, ready, setCharacters, setStage, locations,
+    get introDuration() { return models.find(model => model.introDuration > 0)?.introDuration ?? 0; },
+    resetEffects() { effects.reset(); cameraDistance=0; },
+    hit(x, height, options) {
+      effects.hit(new THREE.Vector3(toWorldX(x),height/FIGHTER_WORLD_UNITS,actorLayer.position.z+.17),options);
+    },
+    dust(x,direction,strength) {
+      effects.dust(new THREE.Vector3(toWorldX(x),actorLayer.position.y+.02,actorLayer.position.z+.12),{direction,strength});
+    }
+  };
 }
