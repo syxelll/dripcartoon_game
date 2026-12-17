@@ -1,9 +1,10 @@
 import * as THREE from './vendor/three.module.js';
 import {createCombatEffects} from './combat-effects.js?v=rider1';
+import {createSuperEffects} from './super-effects.js?v=super1';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
 import {OUTDOOR_LOOK} from './outdoor/look-preset.js?v=cinematic1';
-import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=rider1';
+import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=super1';
 import {loadOutdoorTemplates, createOutdoorWorld, createReferenceLook, OUTDOOR_LOCATIONS} from './outdoor/environment.js?v=cinematic1';
 
 const STAGE_X = 13;
@@ -68,6 +69,7 @@ export function createArena(canvas,initialCharacters) {
   bounce.position.set(-4,3,8);
   scene.add(bounce);
   const effects = createCombatEffects(scene, {mobile});
+  const superEffects = createSuperEffects(scene);
   const camera = new THREE.PerspectiveCamera(40, 16/9, .06, 160);
   const target = new THREE.Vector3();
   const actorLayer = new THREE.Group();
@@ -153,7 +155,8 @@ export function createArena(canvas,initialCharacters) {
     const center = toWorldX((points[0]+points[1])/2);
     const airborne = Math.max(0,(floor-Math.min(fighters[0].y,fighters[1].y))/FIGHTER_WORLD_UNITS);
     const throwing = !!fighters[0].throwPose;
-    const rising = fighters.some(f=>f.attack?.finisher) ? .22 : 0;
+    const rising = fighters.some(f=>f.attack?.finisher ||
+      (f.attack?.type==='super' && f.id!=='bomzh')) ? .22 : 0;
     const desiredY = (night ? 1.07 : 1.02) + airborne * .59 + rising;
     const room = throwing ? 1.04 : .68;
     const fit = (distance*.5 + room) / (Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
@@ -219,6 +222,7 @@ export function createArena(canvas,initialCharacters) {
     const view = !star ? camera : star.id==='rider' ? followRider(star,introTime)
       : introCamera(star,introTime,camera.aspect);
     effects.update(dt,view);
+    superEffects.update(models,fighters);
     if (stageKind === 'rooftop') {
       rooftop.update(reducedMotion.matches ? 0 : time,view);
       renderer.render(scene,view);
@@ -239,7 +243,7 @@ export function createArena(canvas,initialCharacters) {
   return {
     render, ready, setCharacters, setStage, locations,
     get introDuration() { return models.find(model => model.introDuration > 0)?.introDuration ?? 0; },
-    resetEffects() { effects.reset(); cameraDistance=0; },
+    resetEffects() { effects.reset(); superEffects.reset(); cameraDistance=0; },
     hit(x, height, options) {
       effects.hit(new THREE.Vector3(toWorldX(x),height/FIGHTER_WORLD_UNITS,actorLayer.position.z+.17),options);
     },

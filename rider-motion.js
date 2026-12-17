@@ -5,6 +5,12 @@ const {Vector3, Quaternion, Matrix4, MathUtils} = THREE;
 const {smoothstep, clamp, damp} = MathUtils;
 const UP = new Vector3(0,1,0);
 export const RIDE_INTRO = 1.86;
+const TAU = 2*Math.PI;
+
+// Wind up, hold through contact and settle back into the riding stance.
+function pulse(t, start, peak, release, end) {
+  return smoothstep(t,start,peak)*(1-smoothstep(t,release,end));
+}
 
 // Open the guard for balance while rolling. The forearm controls on this rig
 // are siblings of the upper arm, so rotate each section about its own joint.
@@ -24,7 +30,7 @@ function createArm(mesh,side) {
       for (const {bone,saved} of joints) saved.decompose(bone.position,bone.quaternion,bone.scale);
       modified = false;
     },
-    balance(inverse,amount,sway) {
+    balance(inverse,amount,sway,brace,flare) {
       if (amount <= 0) return;
       modified = true;
       a.setFromMatrixPosition(joints[0].bone.matrixWorld).applyMatrix4(inverse);
@@ -44,10 +50,14 @@ function createArm(mesh,side) {
           bone.updateMatrixWorld(true);
         }
       }
-      direction.set(-side,-.41+sway*side,side*.62);
+      // The leading elbow folds in for the shoulder check. During a twisting
+      // jump both arms unfurl as the rider slows the spin for landing.
+      direction.set(-side,-.41+sway*side+.53*flare,side*(.62+.42*flare));
+      if (brace) direction.lerp(side>0 ? v.set(.95,-.32,.46) : v.set(.07,-.86,-.72),brace);
       rotate(0,a,b,a);
       elbow.copy(b).applyMatrix4(turn);
-      direction.set(-side,-.55+sway*side,.36);
+      direction.set(-side,-.55+sway*side+.66*flare,.36+side*.4*flare);
+      if (brace) direction.lerp(side>0 ? v.set(-.86,.28,.42) : v.set(.85,.48,-.23),brace);
       rotate(2,b,c,elbow);
     }
   };
@@ -124,7 +134,11 @@ function createLeg(mesh, side, bindSpace) {
 export function mountRider(root, pivot, mesh, soles, unitsPerMetre) {
   const wheel = createMonowheel();
   const board = wheel.root;
-  root.add(board);
+  // Solve the arms, legs and pedals in one rotating frame. A full turn must
+  // not reverse the knee bend or wind up the leg's twist bones halfway round.
+  const turntable = new THREE.Group();
+  root.add(turntable);
+  turntable.add(pivot,board);
   pivot.updateMatrix();
   mesh.updateMatrix();
   const bindSpace = new Matrix4().multiplyMatrices(pivot.matrix,mesh.matrix);
@@ -133,13 +147,14 @@ export function mountRider(root, pivot, mesh, soles, unitsPerMetre) {
   const wheelShadow = soles[0].shade.clone();
   wheelShadow.material = soles[0].shade.material.clone();
   wheelShadow.scale.set(.98, .73,1);
-  root.add(wheelShadow);
+  turntable.add(wheelShadow);
   const arms = [createArm(mesh,-1),createArm(mesh,1)];
-  let balance = 0, speed = 0, spin = 0, mount = 1, lastX, trick = 0, open = 0;
+  let balance = 0, speed = 0, spin = 0, mount = 1, lastX, trick = 0, open = 0, yaw = 0;
   function restore() {
     for (const arm of arms) arm.restore();
     left.restore();
     right.restore();
+    turntable.rotation.y = 0;
     pivot.position.set(0,0,0);
     pivot.rotation.set(0,Math.PI/2,0,'XYZ');
   }
@@ -148,7 +163,7 @@ export function mountRider(root, pivot, mesh, soles, unitsPerMetre) {
     const off = !!f.throwPose || f.hp<=0 || f.getupTime>0;
     if (fresh) {
       mount = off ? 0 : 1;
-      spin = balance = speed = trick = open = 0;
+      spin = balance = speed = trick = open = yaw = 0;
       lastX = f.x;
     }
     const unit = unitsPerMetre*root.scale.y;
@@ -172,46 +187,80 @@ export function mountRider(root, pivot, mesh, soles, unitsPerMetre) {
     const parked = 1-ride;
     const airborne = clamp((floor-f.y)/100,0,1);
     const angle = balance*3.1;
-    const age = f.attack?.type === 'wheel' ? f.attack.time : 0;
-    const hop = smoothstep(age,.05,.22)*(1-smoothstep(age,.28,.52));
-    trick = age ? hop : damp(trick,0,21,dt);
+    const type = f.attack?.type;
+    const t = f.attack?.time ?? 0;
+    const phase = t/(f.attack?.duration || .55);
+    trick = type==='wheel' ? pulse(t,.05,.22,.28,.52) : damp(trick,0,21,dt);
+    const shoulder = type==='shoulder' ? pulse(t,.038,.17,.245,.44) : 0;
+    const brace = type==='shoulder' ? pulse(t,0,.115,.25,.41) : 0;
+    const dodge = f.dodgeTime>0 ? 1-f.dodgeTime/(f.dodgeDuration || .46) : 0;
+    const evade = pulse(dodge,0,.29,.45,.83);
+    const brake = pulse(dodge,.35,.68,.73,1);
+    const spinKick = type==='spinKick';
+    const turbo = type==='super';
+    const twist = spinKick || turbo;
+    const wind = twist ? pulse(t,0,.105,.115,.25) : 0;
+    const thrust = turbo ? pulse(t,.285,.49,.665,.915) : 0;
+    const flight = turbo ? clamp((t-.155)/.765,0,1) : 0;
+    const arc = 4*flight*(1-flight);
+    const land = turbo ? pulse(t,.844,.945,.95,1.115) : 0;
+    const flare = turbo ? pulse(t,.23,.43,.715,1) : spinKick ? pulse(t,.1,.29,.45,.67) : 0;
+    if (twist) {
+      // The original front kick travels slightly across the screen plane.
+      // Carry it just past 360 degrees so the heel hits straight ahead.
+      const turn = smoothstep(t,.095,turbo ? .505 : .431);
+      yaw = TAU*turn - .42*wind + (spinKick ? .355 : .12)*flare;
+      if (yaw>Math.PI) yaw-=TAU;
+    } else yaw = damp(yaw,0,29,dt);
+    turntable.rotation.y = yaw*ride;
+    const punch = type==='punch' && !f.attack.finisher ? pulse(phase,0,.33,.51,.91) : 0;
+    const counter = clip==='Cross' ? -punch : punch;
+    const carveKick = clip==='Low_Kick' ? pulse(phase,.06,.37,.53,.88) : 0;
     const carving = Math.sin(angle*.57);
     const offset = f.throwPose ? -f.throwPose.offsetX*f.facing/unit : 0;
     const receiver = f.throwPose?.receiver;
     // Lay the wheel on its side, upstage, during a throw or knockdown.
-    const slide = .08 + .32*trick - speed*.055 + .012*Math.sin(angle);
+    const slide = .08 + .32*trick - speed*.068 + .024*Math.sin(angle)
+      + .39*thrust + .115*shoulder + .074*punch - .097*brake + .045*evade;
     const x = slide*ride + (offset-.62)*parked;
     const z = .035*ride-.58*parked;
     // Let the wheel follow the takeoff of the uppercut and rising kick.
-    const phase = f.attack ? f.attack.time/(f.attack.duration || .55) : 0;
-    const rise = f.attack?.finisher ? .29*smoothstep(phase,.48,.7)*(1-smoothstep(phase,.81,1))
-      : clip === 'Front_Kick' ? .14*smoothstep(phase,.24,.5)*(1-smoothstep(phase,.61,.88)) : 0;
-    const lift = .25*trick + rise;
+    const rise = f.attack?.finisher ? .29*pulse(phase,.48,.7,.81,1)
+      : clip === 'Front_Kick' ? .14*pulse(phase,.24,.5,.61,.88) : 0;
+    const lift = .25*trick + rise + .36*arc + .23*thrust + .078*brake;
     board.position.set(x,lift + parked*.25 - parked*root.position.y/root.scale.y,receiver ? -z : z);
-    board.rotation.set(.055*carving*ride + parked*1.41,
-      -.58+.3*Math.abs(speed)+parked*.65+(receiver?Math.PI:0),
-      -.075*speed + trick*.36 - airborne*.12,'YZX');
+    board.rotation.set((.075*carving+.115*brake+.115*arc-.105*counter)*ride + parked*1.41,
+      -.58+.3*Math.abs(speed)+parked*.65+(receiver?Math.PI:0)
+        + .19*thrust + .33*shoulder - .34*brake + .21*counter - .18*carveKick,
+      -.095*speed + trick*.36 - airborne*.12 + .45*thrust - .17*wind
+        - .095*shoulder + .13*evade - .36*brake - .075*punch,'YZX');
     board.updateMatrix();
-    wheel.spin(spin + trick*2);
+    wheel.spin(spin + trick*2 + (turbo ? TAU*smoothstep(t,.17,.9) : 0));
     wheelShadow.position.set(x,.019,board.position.z);
     wheelShadow.visible = f.y===floor;
-    wheelShadow.material.uniforms.strength.value = .78 - 1.7*lift;
+    wheelShadow.material.uniforms.strength.value = Math.max(.085,.78 - 1.7*lift);
     if (!ride) return;
     for (const {shade} of soles) shade.material.uniforms.strength.value *= parked;
 
     // Lean from the ankles. Remaining vertical motion is absorbed by the knees.
     const duck = f.crouching ? .115 : 0;
+    const bob = Math.sin(angle*1.6);
+    const lean = .12*trick-.205*speed-.025-.33*shoulder+.22*evade-.19*brake
+      + .29*thrust-.09*wind-.133*punch+.092*carveKick+.024*bob;
     pivot.position.set(
-      (-.027*speed-.09*trick)*ride,
-      (.035+duck+.012*Math.sin(angle*1.6)+.075*trick-.08*airborne)*ride,
-      (.047+.035*carving)*ride
+      (-.058*speed-.09*trick-.032*shoulder+.192*thrust+.094*evade-.085*brake)*ride,
+      (.035+duck+.023*bob+.075*trick-.08*airborne-.081*shoulder-.06*Math.abs(speed)
+        + .32*arc-.152*wind-.139*land-.039*punch-.074*evade)*ride,
+      (.047+.046*carving-.045*counter)*ride
     );
-    pivot.rotation.set(.018*carving*ride,Math.PI/2,(.12*trick-.16*speed-.025)*ride,'ZXY');
+    pivot.rotation.set((.028*carving+.052*speed+.105*evade-.075*arc)*ride,
+      Math.PI/2+ride*(1.24*shoulder-.2*counter+.12*carveKick+.062*carving),lean*ride,'ZXY');
     root.updateWorldMatrix(true,true);
-    inverse.copy(root.matrixWorld).invert();
-    const target = clip === 'Idle_Fight' ? Math.min(1,.17+.82*Math.abs(speed)+trick) : 0;
+    inverse.copy(turntable.matrixWorld).invert();
+    const glide = clip==='Idle_Fight' ? .18+.075*bob+.82*Math.abs(speed)+trick : 0;
+    const target = Math.min(1,Math.max(glide,brace,flare,.56*wind,.68*brake,.44*carveKick));
     open = fresh ? target : damp(open,target,target>0 ? 13 : 46,dt);
-    for (const arm of arms) arm.balance(inverse,open*ride,.22*Math.sin(angle));
+    for (const arm of arms) arm.balance(inverse,Math.max(open,brace)*ride,.25*Math.sin(angle),brace,flare);
 
     // Release just the striking foot. The support leg stays planted through the kick.
     const kick = f.attack && /Kick/.test(clip);

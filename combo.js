@@ -2,15 +2,56 @@
 export const ATTACKS = {
   punch: { duration: .32, active: .10, end: .19, reach: 108, damage: 8, cooldown: .38 },
   kick: { duration: .55, active: .26, end: .36, reach: 153, damage: 13, cooldown: .65 },
-  wheel: { duration: .62, active: .19, end: .31, reach: 108, damage: 14, cooldown: .84 },
+  wheel: { duration: .62, active: .19, end: .31, reach: 108, damage: 14, cooldown: .84, drive:[0,.24,68], push:38, height:80 },
+  shoulder: { duration:.46, active:.17, end:.27, reach:95, damage:11, cooldown:.56, drive:[.025,.20,72], push:29, height:125 },
+  spinKick: { duration:.74, active:.39, end:.53, reach:160, damage:17, cooldown:.9, push:50, height:161 },
   jumpKick:{duration:.6,active:.35,end:.50,reach:155,damage:15,cooldown:.7},
   crouchKick:{duration:.44,active:.16,end:.28,reach:140,damage:10,cooldown:.54}
 };
+// Distances use the same arena units as the other attacks. Drive is the
+// start, end and total travel of the lunge before contact.
+export const SUPERS = {
+  rider: { name:'Турбовинт', duration:1.12, active:.48, end:.73, reach:129, damage:29,
+    cooldown:1.27, drive:[.14,.55,210], height:116, push:112, stun:.51 },
+  bomzh: { name:'Рыгатня', duration:1.28, active:.46, end:.84, reach:255, damage:25,
+    cooldown:1.43, height:143, push:46, stun:.69 },
+  character1: { name:'Солнечный кулак', duration:1.04, active:.65, end:.81, reach:123, damage:32,
+    cooldown:1.19, drive:[.38,.67,82], height:182, push:66, stun:.58, launch:424 }
+};
+
+export function chargeSuper(f,dt,bonus=0) {
+  if (f.attack?.type === 'super' || f.charge===1) return;
+  const charge = f.charge+dt/20+bonus;
+  f.charge = charge >= 1-1e-9 ? 1 : charge;
+}
+
+export function attackTravel(attack,time) {
+  const drive = attackStats(attack).drive;
+  if (!drive) return 0;
+  const [start,end,travel] = drive;
+  const t = Math.max(0,Math.min(1,(time-start)/(end-start)));
+  return travel * (attack.type==='wheel' ? t : t*t*(3-2*t));
+}
+
+export const BRAKE_DURATION = .46;
+export function brakeTravel(time) {
+  const t = Math.max(0,Math.min(1,time/.34));
+  return 62*t*(2-t);
+}
+
 export const PUNCH_LINK_TIME = .24;
 export function startAttack(f, type) {
   if (f.cooldown > 0 || f.attack || f.stun > 0 || f.block) return false;
-  f.attack = {type, time: 0, hit: false, comboIndex: 0, chained: false, duration:f.animationDurations?.[type]||ATTACKS[type].duration, finisher:false};
-  f.cooldown = ATTACKS[type].cooldown;
+  const special = type==='super';
+  const stats = special ? SUPERS[f.id] : ATTACKS[type];
+  if (special) {
+    if (!stats || f.charge !== 1 || f.jumpPhase !== 'ground' || f.dodgeTime ||
+        f.crouching || f.throwPose || f.getupTime || f.hp<=0) return false;
+    f.charge = f.punchQueue = f.punchBufferTime = f.speed = 0;
+  }
+  f.attack = {type, id:f.id, time:0, hit:false, comboIndex:0, chained:false,
+    duration:f.animationDurations?.[type]||stats.duration, finisher:false};
+  f.cooldown = stats.cooldown;
   return true;
 }
 export function requestPunch(f) {
@@ -52,6 +93,7 @@ export function finishAttack(f) {
 }
 
 export function attackStats(a) {
+  if (a.type === 'super') return SUPERS[a.id];
   const stats=ATTACKS[a.type];
   // The uppercut spends its first 12 frames winding up before the rising blow.
   return a.finisher ? {...stats,duration:a.duration,active:a.duration*.65,end:a.duration*.78} : stats;

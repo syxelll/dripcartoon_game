@@ -1,7 +1,8 @@
 import {beginJump, advanceGroundJump, advanceVertical} from './jump.js?v=cinematic1';
-import {createArena} from './renderer.js?v=rider1';
-import {CHARACTER_ROSTER} from './character.js?v=rider1';
-import {startAttack, requestPunch, advancePunchBuffer, finishAttack, attackStats} from './combo.js?v=rider1';
+import {createArena} from './renderer.js?v=super1';
+import {CHARACTER_ROSTER} from './character.js?v=super1';
+import {startAttack, requestPunch, advancePunchBuffer, finishAttack, attackStats,
+  attackTravel, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=super1';
 import {beginThrow} from './paired-throw.js?v=cinematic1';
 
 const $ = selector => document.querySelector(selector);
@@ -22,6 +23,9 @@ try {
 const FLOOR = 528;
 const keys = new Set(), keyboardHeld = new Set(), touchPointers = new Map();
 const punchPresses = [0,0], kickPresses = new Set(), throwPresses = new Set(), dodgePresses = new Set();
+const superPresses = new Set();
+const meters = [$('#super1'),$('#super2')];
+const touchSuper = $('[data-key="r"]');
 const chains = [{},{}];
 let fighters, activeThrow, state = 'loading', remaining, round, wins;
 let lastWidth = 0, lastHeight = 0;
@@ -44,7 +48,8 @@ function startingX(i) {
 function fighter(i) {
   const roster = CHARACTER_ROSTER[selectedCharacters[i]];
   return {
-    name: roster.name, rider: selectedCharacters[i]==='rider', speed:0,
+    name: roster.name, id:selectedCharacters[i], rider: selectedCharacters[i]==='rider', speed:0,
+    charge:1, push:0, dodgeDuration:0,
     x: startingX(i), y: FLOOR, vy: 0, facing: i ? -1 : 1, hp: 100,
     animationDurations: roster.durations, crouching: false, jumpHeld: false, airAttackUsed: false,
     airTime: 0, jumpPhase: 'ground', jumpPrep: 0, jumpLand: 0, jumpAnimTime: 0,
@@ -66,6 +71,9 @@ function resetFighters() {
     $('#combo'+(i+1)).classList.remove('visible');
     $('#name'+(i+1)).textContent = f.name;
     $('#name'+(i+1)).classList.toggle('rider-name',f.rider);
+    meters[i].dataset.fighter = f.id;
+    meters[i].removeAttribute('aria-valuenow');
+    meters[i].querySelector('.super-name').textContent = SUPERS[f.id].name;
     const portrait = $('#portrait'+(i+1));
     if (portrait.src !== portraits.get(selectedCharacters[i])) portrait.src = portraits.get(selectedCharacters[i]);
   });
@@ -73,7 +81,22 @@ function resetFighters() {
   updateHUD();
 }
 
+function updateMeters() {
+  fighters.forEach((f,i)=>{
+    const meter = meters[i];
+    const value = String(Math.floor(f.charge*100));
+    if (meter.getAttribute('aria-valuenow') === value) return;
+    meter.style.setProperty('--charge',value/100);
+    meter.setAttribute('aria-valuenow',value);
+    meter.classList.toggle('ready',f.charge===1);
+    if (!i) touchSuper.classList.toggle('ready',f.charge===1);
+  });
+}
+
 function updateHUD() {
+  meters[0].querySelector('.super-key').textContent='R';
+  meters[1].querySelector('.super-key').textContent=$('#mode').value === 'cpu' ? 'CPU' : '6';
+  updateMeters();
   fighters.forEach((f,i) => {
     const n = i+1;
     const hp = $('#hp'+n);
@@ -137,6 +160,30 @@ function tone(freq, duration, type='triangle') {
   wave.stop(audio.currentTime+duration);
 }
 
+function superSound(id) {
+  if (!soundEnabled) return;
+  audio ||= new AudioContext();
+  const wave = audio.createOscillator(), gain = audio.createGain(), now = audio.currentTime;
+  const jet = id==='bomzh', motor = id==='rider';
+  wave.type = jet ? 'triangle' : motor ? 'sawtooth' : 'sine';
+  const peak = SUPERS[id].active;
+  wave.frequency.setValueAtTime(jet ? 170 : motor ? 65 : 220,now);
+  wave.frequency.exponentialRampToValueAtTime(jet ? 88 : motor ? 410 : 960,now+peak);
+  wave.frequency.exponentialRampToValueAtTime(jet ? 42 : 75,now+peak+.3);
+  if (jet) {
+    const wobble = audio.createOscillator(), depth = audio.createGain();
+    wobble.frequency.value=18;
+    depth.gain.value=27;
+    wobble.connect(depth).connect(wave.frequency);
+    wobble.start(now); wobble.stop(now+1);
+  }
+  gain.gain.setValueAtTime(.001,now);
+  gain.gain.exponentialRampToValueAtTime(motor ? .048 : .13,now+peak*.68);
+  gain.gain.exponentialRampToValueAtTime(.001,now+peak+.44);
+  wave.connect(gain).connect(audio.destination);
+  wave.start(now); wave.stop(now+peak+.45);
+}
+
 function control(f,input,dt) {
   const jumpPressed = input.jump && !f.jumpHeld;
   f.jumpHeld = !!input.jump;
@@ -145,7 +192,8 @@ function control(f,input,dt) {
   if (f.attack || input.block || input.crouch || f.stun || f.getupTime || input.dodge) f.speed = 0;
   if (input.dodge && grounded && !f.attack && !f.stun && !f.cooldown && !f.getupTime) {
     // Only the first half of the authored clip moves. The rest holds the guard.
-    f.dodgeTime = f.animationDurations.dodge * .5;
+    f.dodgeDuration = f.rider ? BRAKE_DURATION : f.animationDurations.dodge * .5;
+    f.dodgeTime = f.dodgeDuration;
     f.cooldown = f.dodgeTime + .15;
   }
   f.block = !!input.block && grounded && !f.attack && (!f.stun || f.block) && !f.getupTime && !f.dodgeTime;
@@ -153,9 +201,17 @@ function control(f,input,dt) {
   if (f.y === FLOOR && f.vy === 0) f.airAttackUsed = false;
   if (input.block || f.crouching || f.dodgeTime) f.punchQueue = f.punchBufferTime = 0;
   if (f.getupTime || f.stun || f.dodgeTime || f.hp <= 0) {
+    if (f.rider && f.dodgeTime) {
+      const age = f.dodgeDuration-f.dodgeTime;
+      f.x -= f.facing*(brakeTravel(age+dt)-brakeTravel(age));
+    }
     if (f.y === FLOOR) f.jumpPhase = 'ground';
     f.jumpStrikeQueued = false;
     f.punchQueue = f.punchBufferTime = 0;
+    return;
+  }
+  if (input.super && grounded && startAttack(f,'super')) {
+    superSound(f.id);
     return;
   }
   const jointStrike = !!(input.jump && (input.punch || input.kick || input.punchPresses));
@@ -189,23 +245,33 @@ function control(f,input,dt) {
     if (input.kick || input.punchPresses) startAttack(f,'crouchKick');
     return;
   }
+  const direction = (Number(input.right)-Number(input.left))*f.facing;
+  if (f.rider && direction>0 && input.punchPresses && !f.attack) {
+    startAttack(f,'shoulder');
+    return;
+  }
   for (let n=0; n<input.punchPresses; n++) requestPunch(f);
   if (input.kick && !input.punchPresses) {
-    const forward = Number(input.right)-Number(input.left) === f.facing;
-    startAttack(f,f.rider && forward ? 'wheel' : 'kick');
+    startAttack(f,!f.rider || !direction ? 'kick' : direction>0 ? 'wheel' : 'spinKick');
   }
 }
 
 function cpu(f,other,dt) {
   f.aiTime -= dt;
   const distance = Math.abs(f.x-other.x);
-  let punchPresses = 0;
+  let punchPresses = 0, special=false;
   if (f.aiTime <= 0) {
     f.aiTime = .16+Math.random()*.23;
     const r = Math.random();
+    const move = SUPERS[f.id];
     if (other.attack && r < .62) f.aiAction = r < .11 ? 'dodge' : 'block';
-    else if (f.rider && distance > 105 && distance < 167 && r < .34) f.aiAction = 'wheel';
-    else if (distance > 135) f.aiAction = 'approach';
+    else if (remaining < 57 && f.charge===1 && !f.cooldown && !f.stun && !other.block &&
+             distance < move.reach+(move.drive?.[2]||0)-12 && r<.24) {
+      f.aiAction='super';
+      special=true;
+    } else if (f.rider && distance > 105 && distance < 158 && r < .55) {
+      f.aiAction = r < .16 ? 'spinKick' : r < .34 ? 'shoulder' : 'wheel';
+    } else if (distance > 135) f.aiAction = 'approach';
     else if (other.block && distance < 96 && r < .4) {
       throwPresses.add(1);
       f.aiAction = 'wait';
@@ -213,14 +279,15 @@ function cpu(f,other,dt) {
       f.aiAction = r < .08 ? 'jumpKick' : r < .20 ? 'lowKick' : r < .50 ? 'punch' :
         r < .80 ? 'kick' : r < .92 ? 'retreat' : 'approach';
     }
-    if (f.aiAction === 'punch') punchPresses = 1;
+    if (f.aiAction === 'punch' || f.aiAction==='shoulder') punchPresses = 1;
   }
-  const direction = Math.sign(other.x-f.x)*(f.aiAction === 'retreat' ? -1 : 1);
-  const moving = f.aiAction === 'approach' || f.aiAction === 'retreat' || f.aiAction === 'wheel';
+  const retreat = f.aiAction==='retreat' || f.aiAction==='spinKick';
+  const direction = Math.sign(other.x-f.x)*(retreat ? -1 : 1);
+  const moving = retreat || ['approach','wheel','shoulder'].includes(f.aiAction);
   return {
     left:direction < 0 && moving, right:direction > 0 && moving, block:f.aiAction === 'block',
     punch:f.aiAction === 'punch', punchPresses, dodge:f.aiAction === 'dodge',
-    kick:['kick','jumpKick','lowKick','wheel'].includes(f.aiAction),
+    kick:['kick','jumpKick','lowKick','wheel','spinKick'].includes(f.aiAction), super:special,
     jump:f.aiAction === 'jumpKick', crouch:f.aiAction === 'lowKick'
   };
 }
@@ -233,16 +300,18 @@ function playerInput(i,dt) {
   if (i === 1 && $('#mode').value === 'cpu') return cpu(fighters[1], fighters[0],dt);
   const [left,right,jump,crouch,punch,kick,block] = bindings[i].map(key=>keys.has(key));
   return {left,right,jump,crouch,punch,kick:kick || kickPresses.has(i),block,
-    dodge:dodgePresses.has(i),punchPresses:punchPresses[i]};
+    dodge:dodgePresses.has(i),super:superPresses.has(i),punchPresses:punchPresses[i]};
 }
 
 function impact(i,damage,x,height,options) {
   const target = fighters[1-i];
   const {blocked,finisher} = options;
+  if (!options.special) chargeSuper(fighters[i],0,damage*.014);
+  chargeSuper(target,0,damage*.01);
   target.hp = Math.max(0,target.hp-damage);
-  shake = blocked ? 1.4 : finisher ? 10 : 5;
+  shake = blocked ? 1.4 : options.special ? 12 : finisher ? 10 : 5;
   arena3d.hit(x,height,options);
-  hitStop = Math.max(hitStop,blocked ? .024 : finisher ? .08 : .045);
+  hitStop = Math.max(hitStop,blocked ? .024 : options.special ? .095 : finisher ? .08 : .045);
   const health = $('#hp'+(2-i)).parentNode;
   health.animate([{filter:'brightness(2)'},{filter:'brightness(1)'}],150);
   if (!blocked) {
@@ -271,21 +340,35 @@ function strike(f,i) {
     if (elapsed >= .1 && elapsed < .34) return;
   }
   a.hit = true;
-  const wheel = a.type === 'wheel';
+  const special = a.type==='super';
+  const wheel = a.type === 'wheel' || (special && f.rider);
   const blocked = other.block, kick = wheel || /kick/i.test(a.type);
   other.hitBlocked = blocked;
-  other.stun = blocked ? .08 : .21;
+  other.stun = blocked ? .08 : stats.stun ?? .21;
   other.punchQueue = other.punchBufferTime = 0;
   if (!blocked) {
     other.interrupted = true;
     other.dodgeTime = 0;
+    if (stats.launch) {
+      other.vy = -stats.launch;
+      other.jumpPhase = 'air';
+      other.airTime = 0;
+    }
     other.reactionId++;
     other.hitType = kick ? 'mid':'high';
   }
-  const height = a.finisher ? 194 : wheel ? 80 : a.type === 'crouchKick' ? 66 : kick || other.crouching ? 120 : 155;
-  impact(i,blocked ? 2 : stats.damage,other.x-f.facing*19,FLOOR-other.y+height*stageScale(),
-    {blocked,kick,wheel,finisher:a.finisher,direction:f.facing});
-  other.x = clampX(other.x + f.facing*(blocked?9:wheel?38:16));
+  const height = stats.height ?? (a.finisher ? 194 : a.type === 'crouchKick' ? 66 : kick || other.crouching ? 120 : 155);
+  impact(i,blocked ? (special ? 4 : 2) : stats.damage,other.x-f.facing*19,FLOOR-other.y+height*stageScale(),
+    {blocked,kick,wheel,special,finisher:a.finisher || special,direction:f.facing});
+  if (special && !blocked) other.push = f.facing*stats.push;
+  else other.x = clampX(other.x + f.facing*(blocked ? 9 : stats.push ?? 16));
+}
+
+function advancePush(f,dt) {
+  if (!f.push) return;
+  const step = f.push*(1-Math.exp(-dt*11));
+  f.x = clampX(f.x + step);
+  f.push = Math.abs(f.push-step)<.1 ? 0 : f.push-step;
 }
 
 function advanceThrow(dt) {
@@ -310,6 +393,7 @@ function advanceFight(dt) {
   }
   if (activeThrow) return advanceThrow(dt);
   fighters.forEach((f,i) => {
+    chargeSuper(f,dt);
     f.dodgeTime = Math.max(0,f.dodgeTime-dt);
     f.getupTime = Math.max(0,f.getupTime-dt);
     f.cooldown = Math.max(0,f.cooldown-dt);
@@ -317,14 +401,16 @@ function advanceFight(dt) {
     f.facing = fighters[1-i].x >= f.x ? 1 : -1;
     const oldX = f.x, oldY = f.y;
     control(f,playerInput(i,dt),dt);
-    if (f.attack?.type === 'wheel') {
-      const t = f.attack.time;
+    advancePush(f,dt);
+    if (f.attack && attackStats(f.attack).drive) {
+      const a = f.attack, t = a.time;
       const gap = Math.abs(fighters[1-i].x-f.x);
-      if (!f.attack.hit && t<.24) {
-        const distance = Math.min(1,(t+dt)/.24)-t/.24;
-        f.x += f.facing * Math.min(68*distance,Math.max(0,gap-72));
+      if (!a.hit) {
+        const distance = attackTravel(a,t+dt)-attackTravel(a,t);
+        f.x += f.facing * Math.min(distance,Math.max(0,gap-72));
       }
-      if (t<.51 && t+dt>=.51) arena3d.dust(f.x,f.facing,1.15);
+      const land = a.type==='wheel' ? .51 : a.type==='super' && f.rider ? .91 : null;
+      if (land && t<land && t+dt>=land) arena3d.dust(f.x,f.facing,1.15);
     }
     advanceVertical(f,dt,FLOOR);
     f.x = clampX(f.x);
@@ -370,9 +456,10 @@ function finishRound() {
 
 function advanceRoundEnd(dt) {
   fighters.forEach(f => {
+    advancePush(f,dt);
     if (f.attack) {f.attack.time += dt; finishAttack(f);}
     f.stun = Math.max(0,f.stun-dt);
-    if (f.y < FLOOR) advanceVertical(f,dt,FLOOR);
+    if (f.y < FLOOR || f.vy < 0) advanceVertical(f,dt,FLOOR);
   });
   roundDelay -= dt;
   if (roundDelay > 0) return;
@@ -429,6 +516,7 @@ function frame(t) {
       }
     }
     if (state !== 'paused' || canvas.clientWidth !== lastWidth || canvas.clientHeight !== lastHeight) {
+      updateMeters();
       arena3d.render(fighters,animationTime,shake,FLOOR,state==='intro'?introTime:null,state==='menu');
       lastWidth = canvas.clientWidth;
       lastHeight = canvas.clientHeight;
@@ -447,12 +535,14 @@ function press(key) {
   if (key === 'k' || (local && key === '2')) kickPresses.add(key === 'k' ? 0 : 1);
   if (key === 'e' || (local && key === '4')) throwPresses.add(key === 'e' ? 0 : 1);
   if (key === 'q' || (local && key === '5')) dodgePresses.add(key === 'q' ? 0 : 1);
+  if (key === 'r' || (local && key === '6')) superPresses.add(key === 'r' ? 0 : 1);
   keys.add(key);
 }
 function clearStrikes() {
   punchPresses.fill(0);
   kickPresses.clear();
   dodgePresses.clear();
+  superPresses.clear();
 }
 function clearInput() {
   keys.clear();
@@ -467,7 +557,7 @@ function keyName(e) {
   // Physical keys work with either Russian or English keyboard layouts.
   return e.code.replace(/^(Key|Digit|Numpad)/,'').toLowerCase();
 }
-const controls = new Set([...bindings.flat(),'e','4','q','5']);
+const controls = new Set([...bindings.flat(),'e','4','q','5','r','6']);
 const dialog = $('#instructions');
 window.addEventListener('keydown',e => {
   if (dialog.open) return;
@@ -537,6 +627,7 @@ $('#fullscreen').onclick = async () => {
 $('#mode').onchange = e => {
   $('#modeTitle').textContent = e.target.selectedOptions[0].text;
   $('#opponent-label').textContent = e.target.value === 'cpu' ? 'CPU' : 'P2';
+  updateHUD();
   e.target.blur();
 };
 

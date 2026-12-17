@@ -3,7 +3,7 @@ import { GLTFLoader } from './vendor/loaders/GLTFLoader.js';
 import { clone } from './vendor/utils/SkeletonUtils.js';
 import {addRiderHead} from './rider-head.js';
 import {addRiderOutfit} from './rider-outfit.js';
-import {mountRider,RIDE_INTRO} from './rider-motion.js';
+import {mountRider,RIDE_INTRO} from './rider-motion.js?v=super1';
 
 // Keep visual body size, movement and hit distances in the same world scale.
 export const FIGHTER_HEIGHT = 1.8;
@@ -164,6 +164,63 @@ function soleSamples(boot) {
   return {boot, samples};
 }
 
+// The imported rig drives the head and the two halves of each arm from
+// independent controls. Move each with the torso in fighter space, so the
+// planted feet and the lip anchor stay put relative to their own joints.
+function makeSpitPose(root,mesh) {
+  const bone = name => mesh.getObjectByName(name);
+  const torso = ['c_spine_01x','arm_stretchl','arm_stretchr'];
+  const head = 'head_scale_fixx';
+  const forearms = ['forearml','forearm_stretchl','forearmr','forearm_stretchr'];
+  const joints = [...torso,head,...forearms,'jawbonex'].map(name=>({
+    name, node:bone(name), saved:new THREE.Matrix4()
+  }));
+  const inverse = new THREE.Matrix4(), local = new THREE.Matrix4(), transform = new THREE.Matrix4();
+  const hinge = new THREE.Vector3(), origin = new THREE.Vector3(), base = new THREE.Matrix4();
+  const {smoothstep} = THREE.MathUtils;
+  let modified = false;
+  return {
+    restore() {
+      if (!modified) return;
+      for (const {node,saved} of joints) saved.decompose(node.position,node.quaternion,node.scale);
+      modified = false;
+    },
+    update(t) {
+      root.updateWorldMatrix(true,true);
+      inverse.copy(root.matrixWorld).invert();
+      const inhale = smoothstep(t,0,.24)*(1-smoothstep(t,.24,.425));
+      const jet = smoothstep(t,.24,.43)*(1-smoothstep(t,.85,1.22));
+      const pulse = jet*Math.sin(t*46);
+      const lean = .32*inhale-.55*jet+.024*pulse;
+      hinge.setFromMatrixPosition(bone('spine_01x').matrixWorld).applyMatrix4(inverse);
+      base.makeRotationZ(lean);
+      base.setPosition(origin.copy(hinge).applyMatrix4(base).negate().add(hinge));
+      modified=true;
+      // Read the original world transforms until the next skeleton update.
+      for (const {node,name,saved} of joints) {
+        saved.copy(node.matrix);
+        origin.setFromMatrixPosition(node.matrixWorld).applyMatrix4(inverse);
+        if (name==='jawbonex') {
+          node.position.y-=.012*jet;
+          node.rotateX(-.42*jet-.04*pulse);
+          continue;
+        }
+        if (name===head || name.startsWith('forearm')) {
+          const angle = name===head ? -.15*inhale+.35*jet : -.7*jet-.34*inhale;
+          transform.makeRotationY(name===head ? .56*jet : 0);
+          transform.premultiply(local.makeRotationZ(angle));
+          hinge.copy(origin).applyMatrix4(transform);
+          transform.setPosition(origin.sub(hinge)).premultiply(base);
+        } else transform.copy(base);
+        local.multiplyMatrices(inverse,node.parent.matrixWorld).invert();
+        local.multiply(transform).multiply(inverse).multiply(node.matrixWorld);
+        local.decompose(node.position,node.quaternion,node.scale);
+      }
+      root.updateMatrixWorld(true);
+    }
+  };
+}
+
 /** Each slot owns its skeleton and animation mixer, including mirror matches. */
 export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
   const assets = await Promise.all(ids.map(loadAsset));
@@ -224,6 +281,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       root.add(shade);
     }
     const rider = id === 'rider' ? mountRider(root,pivot,mesh,soles,FIGHTER_WORLD_UNITS) : null;
+    const spit = id === 'bomzh' ? makeSpitPose(root,mesh) : null;
     const contact = new THREE.Vector3();
     function groundFeet(allowLift) {
       root.updateMatrixWorld(true);
@@ -262,7 +320,9 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       if (f.dodgeTime > 0) return mapping.dodge;
       if (f.attack) {
         const attack = f.attack;
-        if (attack.type === 'wheel') return mapping.idle;
+        if (attack.type === 'super') return id==='character1' ? mapping.finisher : mapping.idle;
+        if (attack.type === 'wheel' || attack.type==='shoulder') return mapping.idle;
+        if (attack.type === 'spinKick') return mapping.kicks[0];
         if (attack.type === 'kick') {
           if (activeAttack !== attack) kickIndex = (kickIndex + 1) % mapping.kicks.length;
           return mapping.kicks[kickIndex];
@@ -307,6 +367,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
 
     function update(f, dt, floor, introTime = null) {
       rider?.restore();
+      spit?.restore();
       const inIntro = introTime != null && !!mapping.intro;
       const fresh = lastFighter !== f;
       const visualX = f.x + (f.throwPose?.offsetX ?? 0);
@@ -323,7 +384,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       const reaction = name === mapping.hitHigh || name === mapping.hitMid;
       const walking = name === mapping.walk;
       const jumping = name === mapping.jump;
-      const striking = f.attack && f.attack.type !== 'wheel' && f.hp > 0 && !f.throwPose && !inIntro;
+      const striking = f.attack && name !== mapping.idle && f.hp > 0 && !f.throwPose && !inIntro;
       if (fresh || next !== active || (striking && activeAttack !== f.attack) || (reaction && activeReaction !== f.reactionId)) {
         let duration = .12;
         if (fresh || inIntro) duration = 0;
@@ -347,7 +408,11 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
         const phase = Math.min(1, attack.time / (attack.duration || duration));
         // Preserve the full extension at contact and accelerate the recovery.
         const start = attack.chained && !attack.finisher ? .12 : 0;
-        active.time = duration * (start + phase * (1 - start));
+        // Hold the coil of the solar uppercut, then make the fist rise quickly.
+        const solar = attack.type==='super' && id==='character1';
+        const sample = solar ? (phase<.48 ? phase*.68 : phase<.68 ?
+          .3264+(phase-.48)*2.12 : .7504+(phase-.68)*.78) : start + phase * (1 - start);
+        active.time = duration*sample;
       } else if (jumping) {
         active.time = Math.min(duration, f.jumpAnimTime || 0);
       } else if (walking) {
@@ -371,6 +436,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
           name === mapping.getup || name === mapping.finisher);
       }
       rider?.update(f,dt,floor,name,fresh,introTime);
+      if (f.attack?.type==='super' && f.hp>0) spit?.update(f.attack.time);
       lastX = f.x;
       lastFighter = f;
       activeAttack = f.attack;
