@@ -1,3 +1,4 @@
+import {createArm} from './arm-pose.js';
 import * as THREE from './vendor/three.module.js';
 import {createMonowheel} from './monowheel.js';
 
@@ -11,58 +12,6 @@ const TAU = 2*Math.PI;
 function pulse(t, start, peak, release, end) {
   return smoothstep(t,start,peak)*(1-smoothstep(t,release,end));
 }
-
-// Open the guard for balance while rolling. The forearm controls on this rig
-// are siblings of the upper arm, so rotate each section about its own joint.
-function createArm(mesh,side) {
-  const suffix = side > 0 ? 'r' : 'l';
-  const joints = ['arm_twist','arm_stretch','forearm','forearm_stretch'].map(name=>({
-    bone:mesh.getObjectByName(name+suffix), saved:new Matrix4()
-  }));
-  const hand = mesh.getObjectByName('hand'+suffix);
-  const a = new Vector3(), b = new Vector3(), c = new Vector3(), elbow = new Vector3();
-  const v = new Vector3(), direction = new Vector3(), q = new Quaternion();
-  const parent = new Matrix4(), turn = new Matrix4(), local = new Matrix4();
-  let modified = false;
-  return {
-    restore() {
-      if (!modified) return;
-      for (const {bone,saved} of joints) saved.decompose(bone.position,bone.quaternion,bone.scale);
-      modified = false;
-    },
-    balance(inverse,amount,sway,brace,flare) {
-      if (amount <= 0) return;
-      modified = true;
-      a.setFromMatrixPosition(joints[0].bone.matrixWorld).applyMatrix4(inverse);
-      b.setFromMatrixPosition(joints[2].bone.matrixWorld).applyMatrix4(inverse);
-      c.setFromMatrixPosition(hand.matrixWorld).applyMatrix4(inverse);
-      function rotate(index,start,end,to) {
-        v.subVectors(end,start).normalize();
-        q.setFromUnitVectors(v,direction.normalize());
-        q.slerp(identity,1-amount);
-        turn.makeRotationFromQuaternion(q).setPosition(v.copy(start).applyQuaternion(q).negate().add(to));
-        for (let i=index;i<index+2;i++) {
-          const {bone,saved} = joints[i];
-          saved.copy(bone.matrix);
-          parent.multiplyMatrices(inverse,bone.parent.matrixWorld).invert();
-          local.multiplyMatrices(parent,turn).multiply(inverse).multiply(bone.matrixWorld);
-          local.decompose(bone.position,bone.quaternion,bone.scale);
-          bone.updateMatrixWorld(true);
-        }
-      }
-      // The leading elbow folds in for the shoulder check. During a twisting
-      // jump both arms unfurl as the rider slows the spin for landing.
-      direction.set(-side,-.41+sway*side+.53*flare,side*(.62+.42*flare));
-      if (brace) direction.lerp(side>0 ? v.set(.95,-.32,.46) : v.set(.07,-.86,-.72),brace);
-      rotate(0,a,b,a);
-      elbow.copy(b).applyMatrix4(turn);
-      direction.set(-side,-.55+sway*side+.66*flare,.36+side*.4*flare);
-      if (brace) direction.lerp(side>0 ? v.set(-.86,.28,.42) : v.set(.85,.48,-.23),brace);
-      rotate(2,b,c,elbow);
-    }
-  };
-}
-const identity = new Quaternion();
 
 // Each leg of this Blender rig has separate skinning bones for stretch and
 // twist, rather than one parented chain. Solve hip -> knee -> pedal in the
@@ -148,7 +97,8 @@ export function mountRider(root, pivot, mesh, soles, unitsPerMetre) {
   wheelShadow.material = soles[0].shade.material.clone();
   wheelShadow.scale.set(.98, .73,1);
   turntable.add(wheelShadow);
-  const arms = [createArm(mesh,-1),createArm(mesh,1)];
+  const arms = [-1,1].map(side=>({side,...createArm(mesh,side)}));
+  const upper=new Vector3(), lower=new Vector3(), goal=new Vector3();
   let balance = 0, speed = 0, spin = 0, mount = 1, lastX, trick = 0, open = 0, yaw = 0;
   function restore() {
     for (const arm of arms) arm.restore();
@@ -260,7 +210,17 @@ export function mountRider(root, pivot, mesh, soles, unitsPerMetre) {
     const glide = clip==='Idle_Fight' ? .18+.075*bob+.82*Math.abs(speed)+trick : 0;
     const target = Math.min(1,Math.max(glide,brace,flare,.56*wind,.68*brake,.44*carveKick));
     open = fresh ? target : damp(open,target,target>0 ? 13 : 46,dt);
-    for (const arm of arms) arm.balance(inverse,Math.max(open,brace)*ride,.25*Math.sin(angle),brace,flare);
+    for (const {side,pose} of arms) {
+      // The leading elbow folds in for the shoulder check.
+      const sway = .25*Math.sin(angle)*side;
+      upper.set(-side,-.41+sway+.53*flare,side*(.62+.42*flare));
+      lower.set(-side,-.55+sway+.66*flare,.36+side*.4*flare);
+      if (brace) {
+        upper.lerp(side>0 ? goal.set(.95,-.32,.46) : goal.set(.07,-.86,-.72),brace);
+        lower.lerp(side>0 ? goal.set(-.86,.28,.42) : goal.set(.85,.48,-.23),brace);
+      }
+      pose(inverse,Math.max(open,brace)*ride,upper,lower);
+    }
 
     // Release just the striking foot. The support leg stays planted through the kick.
     const kick = f.attack && /Kick/.test(clip);

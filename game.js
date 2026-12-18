@@ -1,13 +1,13 @@
 import {beginJump, advanceGroundJump, advanceVertical} from './jump.js?v=cinematic1';
-import {createArena} from './renderer.js?v=super1';
-import {CHARACTER_ROSTER} from './character.js?v=super1';
+import {createArena} from './renderer.js?v=slider1';
+import {CHARACTER_ROSTER} from './character.js?v=slider1';
 import {startAttack, requestPunch, advancePunchBuffer, finishAttack, attackStats,
-  attackTravel, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=super1';
+  attackTravel, attackContact, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=slider1';
 import {beginThrow} from './paired-throw.js?v=cinematic1';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#arena');
-const selectedCharacters = ['rider','bomzh'];
+const selectedCharacters = ['slider','bomzh'];
 const portraits = new Map(Array.from(document.querySelectorAll('img[data-fighter]'),
   image => [image.dataset.fighter,image.src]));
 let arena3d;
@@ -163,6 +163,22 @@ function tone(freq, duration, type='triangle') {
 function superSound(id) {
   if (!soundEnabled) return;
   audio ||= new AudioContext();
+  if (id==='slider') {
+    for (const [i,hit] of SUPERS.slider.contacts.entries()) {
+      const start = audio.currentTime+hit.active-.14+i*.045;
+      const wave=audio.createOscillator(), gain=audio.createGain();
+      wave.type='square';
+      wave.frequency.setValueAtTime(110*(i+1),start);
+      wave.frequency.exponentialRampToValueAtTime(550+220*i,start+.125);
+      wave.frequency.setValueAtTime(82,start+.14);
+      gain.gain.setValueAtTime(.001,start);
+      gain.gain.exponentialRampToValueAtTime(.038,start+.12);
+      gain.gain.exponentialRampToValueAtTime(.001,start+.21);
+      wave.connect(gain).connect(audio.destination);
+      wave.start(start); wave.stop(start+.22);
+    }
+    return;
+  }
   const wave = audio.createOscillator(), gain = audio.createGain(), now = audio.currentTime;
   const jet = id==='bomzh', motor = id==='rider';
   wave.type = jet ? 'triangle' : motor ? 'sawtooth' : 'sine';
@@ -228,6 +244,10 @@ function control(f,input,dt) {
       // Short coast on release, faster braking when changing direction.
       const accel = dir === Math.sign(f.speed) ? 2650 : 3600;
       f.speed += Math.max(-accel*dt,Math.min(accel*dt,dir*292-f.speed));
+    } else if (f.id==='slider') {
+      // Coast on release. A reversal digs in the heels and brakes faster.
+      const accel = !dir ? 1220 : f.speed*dir<0 ? 3800 : 2120;
+      f.speed += Math.max(-accel*dt,Math.min(accel*dt,dir*320-f.speed));
     } else f.speed = dir*245;
     f.x += f.speed*dt;
     f.moving = f.speed !== 0;
@@ -246,13 +266,16 @@ function control(f,input,dt) {
     return;
   }
   const direction = (Number(input.right)-Number(input.left))*f.facing;
-  if (f.rider && direction>0 && input.punchPresses && !f.attack) {
-    startAttack(f,'shoulder');
+  if ((f.rider || f.id==='slider') && direction>0 && input.punchPresses && !f.attack) {
+    startAttack(f,f.rider ? 'shoulder' : 'shove');
     return;
   }
   for (let n=0; n<input.punchPresses; n++) requestPunch(f);
   if (input.kick && !input.punchPresses) {
-    startAttack(f,!f.rider || !direction ? 'kick' : direction>0 ? 'wheel' : 'spinKick');
+    let move = 'kick';
+    if (f.rider && direction) move = direction>0 ? 'wheel' : 'spinKick';
+    if (f.id==='slider' && direction) move = direction>0 ? 'slide' : 'rebound';
+    startAttack(f,move);
   }
 }
 
@@ -271,6 +294,8 @@ function cpu(f,other,dt) {
       special=true;
     } else if (f.rider && distance > 105 && distance < 158 && r < .55) {
       f.aiAction = r < .16 ? 'spinKick' : r < .34 ? 'shoulder' : 'wheel';
+    } else if (f.id==='slider' && distance<235 && r<.46 && !f.cooldown) {
+      f.aiAction = distance>184 ? 'slide' : distance<140 && r<.22 ? 'shove' : 'rebound';
     } else if (distance > 135) f.aiAction = 'approach';
     else if (other.block && distance < 96 && r < .4) {
       throwPresses.add(1);
@@ -279,15 +304,15 @@ function cpu(f,other,dt) {
       f.aiAction = r < .08 ? 'jumpKick' : r < .20 ? 'lowKick' : r < .50 ? 'punch' :
         r < .80 ? 'kick' : r < .92 ? 'retreat' : 'approach';
     }
-    if (f.aiAction === 'punch' || f.aiAction==='shoulder') punchPresses = 1;
+    if (['punch','shoulder','shove'].includes(f.aiAction)) punchPresses = 1;
   }
-  const retreat = f.aiAction==='retreat' || f.aiAction==='spinKick';
+  const retreat = ['retreat','spinKick','rebound'].includes(f.aiAction);
   const direction = Math.sign(other.x-f.x)*(retreat ? -1 : 1);
-  const moving = retreat || ['approach','wheel','shoulder'].includes(f.aiAction);
+  const moving = retreat || ['approach','wheel','shoulder','slide','shove'].includes(f.aiAction);
   return {
     left:direction < 0 && moving, right:direction > 0 && moving, block:f.aiAction === 'block',
     punch:f.aiAction === 'punch', punchPresses, dodge:f.aiAction === 'dodge',
-    kick:['kick','jumpKick','lowKick','wheel','spinKick'].includes(f.aiAction), super:special,
+    kick:['kick','jumpKick','lowKick','wheel','spinKick','slide','rebound'].includes(f.aiAction), super:special,
     jump:f.aiAction === 'jumpKick', crouch:f.aiAction === 'lowKick'
   };
 }
@@ -306,7 +331,7 @@ function playerInput(i,dt) {
 function impact(i,damage,x,height,options) {
   const target = fighters[1-i];
   const {blocked,finisher} = options;
-  if (!options.special) chargeSuper(fighters[i],0,damage*.014);
+  if (!options.special && !options.partial) chargeSuper(fighters[i],0,damage*.014);
   chargeSuper(target,0,damage*.01);
   target.hp = Math.max(0,target.hp-damage);
   shake = blocked ? 1.4 : options.special ? 12 : finisher ? 10 : 5;
@@ -331,18 +356,21 @@ function impact(i,damage,x,height,options) {
 
 function strike(f,i) {
   const a = f.attack;
-  if (!a || a.hit) return;
-  const other = fighters[1-i], stats = attackStats(a);
-  if (a.time < stats.active || a.time > stats.end || other.getupTime > 0 ||
-      Math.abs(f.x-other.x) >= stats.reach || Math.abs(f.y-other.y) >= (a.type==='jumpKick'?155:105)) return;
+  const other = fighters[1-i], stats = attackContact(a);
+  if (!stats || other.getupTime > 0 || Math.abs(f.x-other.x) >= stats.reach) return;
+  const low = a.type==='slide' || stats.index===0;
+  if (Math.abs(f.y-other.y) >= (low ? 53 : a.type==='jumpKick'?155:105)) return;
+  if (other.attack?.type==='slide' && other.attack.time>=.14 && other.attack.time<=.46 &&
+      a.type==='punch' && !a.finisher) return;
   if (other.dodgeTime && a.type === 'punch' && !a.finisher) {
     const elapsed = other.animationDurations.dodge * .5 - other.dodgeTime;
     if (elapsed >= .1 && elapsed < .34) return;
   }
-  a.hit = true;
-  const special = a.type==='super';
+  a.hit = !stats.partial;
+  a.lastContact = stats.index;
+  const special = a.type==='super' && !stats.partial;
   const wheel = a.type === 'wheel' || (special && f.rider);
-  const blocked = other.block, kick = wheel || /kick/i.test(a.type);
+  const blocked = other.block, kick = low || a.type==='rebound' || wheel || /kick/i.test(a.type);
   other.hitBlocked = blocked;
   other.stun = blocked ? .08 : stats.stun ?? .21;
   other.punchQueue = other.punchBufferTime = 0;
@@ -358,9 +386,9 @@ function strike(f,i) {
     other.hitType = kick ? 'mid':'high';
   }
   const height = stats.height ?? (a.finisher ? 194 : a.type === 'crouchKick' ? 66 : kick || other.crouching ? 120 : 155);
-  impact(i,blocked ? (special ? 4 : 2) : stats.damage,other.x-f.facing*19,FLOOR-other.y+height*stageScale(),
-    {blocked,kick,wheel,special,finisher:a.finisher || special,direction:f.facing});
-  if (special && !blocked) other.push = f.facing*stats.push;
+  impact(i,blocked ? stats.blockDamage ?? (special ? 4 : 2) : stats.damage,other.x-f.facing*19,FLOOR-other.y+height*stageScale(),
+    {blocked,kick,wheel,special,partial:stats.partial,finisher:a.finisher || special,direction:f.facing});
+  if ((special || a.type==='shove') && !blocked) other.push = f.facing*stats.push;
   else other.x = clampX(other.x + f.facing*(blocked ? 9 : stats.push ?? 16));
 }
 
@@ -415,7 +443,7 @@ function advanceFight(dt) {
     advanceVertical(f,dt,FLOOR);
     f.x = clampX(f.x);
     if (oldY < FLOOR && f.y === FLOOR) arena3d.dust(f.x,0,1);
-    if (f.moving && f.y === FLOOR) {
+    if (f.moving && f.id!=='slider' && f.y === FLOOR) {
       f.stride += Math.abs(f.x-oldX);
       if (f.stride > 58) {
         arena3d.dust(f.x,Math.sign(f.x-oldX),f.rider ? .26 : .4);

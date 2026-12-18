@@ -6,7 +6,7 @@ import {startAttack, finishAttack, attackStats, attackTravel, chargeSuper, brake
 const ready = id => ({id, charge:1, hp:100, jumpPhase:'ground', speed:120, punchQueue:1});
 
 test('Each fighter has an independent, single-use super with its own hit window', () => {
-  const values = {rider:29,bomzh:25,character1:32};
+  const values = {rider:29,bomzh:25,character1:32,slider:30};
   assert.deepEqual(Object.keys(SUPERS).sort(),Object.keys(CHARACTER_ROSTER).sort());
   for (const id of Object.keys(CHARACTER_ROSTER)) {
     const f = ready(id), opponent = ready(id);

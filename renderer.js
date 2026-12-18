@@ -1,10 +1,11 @@
 import * as THREE from './vendor/three.module.js';
 import {createCombatEffects} from './combat-effects.js?v=rider1';
-import {createSuperEffects} from './super-effects.js?v=super1';
+import {createSuperEffects} from './super-effects.js?v=slider1';
+import {createSliderEffects} from './slider-effects.js';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
 import {OUTDOOR_LOOK} from './outdoor/look-preset.js?v=cinematic1';
-import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=super1';
+import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=slider1';
 import {loadOutdoorTemplates, createOutdoorWorld, createReferenceLook, OUTDOOR_LOCATIONS} from './outdoor/environment.js?v=cinematic1';
 
 const STAGE_X = 13;
@@ -70,6 +71,7 @@ export function createArena(canvas,initialCharacters) {
   scene.add(bounce);
   const effects = createCombatEffects(scene, {mobile});
   const superEffects = createSuperEffects(scene);
+  const sliderEffects = createSliderEffects(scene);
   const camera = new THREE.PerspectiveCamera(40, 16/9, .06, 160);
   const target = new THREE.Vector3();
   const actorLayer = new THREE.Group();
@@ -179,15 +181,16 @@ export function createArena(canvas,initialCharacters) {
   }
 
   const rideView = new THREE.PerspectiveCamera(42,1,.04,160);
-  function followRider(model,t) {
-    // Open on the front light, then pull out across the direction of travel.
-    const reveal = reducedMotion.matches ? 1 : THREE.MathUtils.smoothstep(t,.12,1.52);
+  function followEntrance(model,t) {
+    // Reveal the headphones or the wheel before pulling back to the full silhouette.
+    const slider = model.id==='slider';
+    const reveal = reducedMotion.matches ? 1 : THREE.MathUtils.smoothstep(t,slider ? .49 : .12,1.52);
     const scale = model.root.scale.y;
     const sign = Math.sign(model.root.scale.x);
-    const yaw = 1.02 - .8*reveal;
+    const yaw = slider ? .64-.46*reveal : 1.02 - .8*reveal;
     const distance = (1.42+2.01*reveal)*scale*Math.max(1,.69/camera.aspect);
     model.root.getWorldPosition(target);
-    target.y += (.44+.51*reveal)*scale;
+    target.y += (slider ? 1.43-.48*reveal : .44+.51*reveal)*scale;
     target.x += .09*sign;
     rideView.position.set(target.x+sign*Math.sin(yaw)*distance,
       target.y+.08-.12*reveal,target.z+Math.cos(yaw)*distance);
@@ -219,10 +222,11 @@ export function createArena(canvas,initialCharacters) {
       model.update(fighters[i],dt,floor,model===star ? introTime : null);
     });
     frameFight(fighters,dt,time,shake,floor,menu);
-    const view = !star ? camera : star.id==='rider' ? followRider(star,introTime)
-      : introCamera(star,introTime,camera.aspect);
+    const view = !star ? camera : star.id==='character1' ? introCamera(star,introTime,camera.aspect)
+      : followEntrance(star,introTime);
     effects.update(dt,view);
     superEffects.update(models,fighters);
+    sliderEffects.update(models,fighters,dt);
     if (stageKind === 'rooftop') {
       rooftop.update(reducedMotion.matches ? 0 : time,view);
       renderer.render(scene,view);
@@ -243,7 +247,7 @@ export function createArena(canvas,initialCharacters) {
   return {
     render, ready, setCharacters, setStage, locations,
     get introDuration() { return models.find(model => model.introDuration > 0)?.introDuration ?? 0; },
-    resetEffects() { effects.reset(); superEffects.reset(); cameraDistance=0; },
+    resetEffects() { effects.reset(); superEffects.reset(); sliderEffects.reset(); cameraDistance=0; },
     hit(x, height, options) {
       effects.hit(new THREE.Vector3(toWorldX(x),height/FIGHTER_WORLD_UNITS,actorLayer.position.z+.17),options);
     },

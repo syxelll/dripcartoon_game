@@ -5,12 +5,21 @@ export const ATTACKS = {
   wheel: { duration: .62, active: .19, end: .31, reach: 108, damage: 14, cooldown: .84, drive:[0,.24,68], push:38, height:80 },
   shoulder: { duration:.46, active:.17, end:.27, reach:95, damage:11, cooldown:.56, drive:[.025,.20,72], push:29, height:125 },
   spinKick: { duration:.74, active:.39, end:.53, reach:160, damage:17, cooldown:.9, push:50, height:161 },
+  slide: { duration:.68, active:.24, end:.42, reach:130, damage:14, cooldown:.86, drive:[.065,.36,133], push:25, height:44 },
+  shove: { duration:.51, active:.18, end:.29, reach:93, damage:10, cooldown:.61, drive:[.02,.205,54], push:70, height:134 },
+  rebound: { duration:.82, active:.43, end:.58, reach:154, damage:17, cooldown:1, drive:[.22,.47,100], push:40, height:152 },
   jumpKick:{duration:.6,active:.35,end:.50,reach:155,damage:15,cooldown:.7},
   crouchKick:{duration:.44,active:.16,end:.28,reach:140,damage:10,cooldown:.54}
 };
 // Distances use the same arena units as the other attacks. Drive is the
 // start, end and total travel of the lunge before contact.
 export const SUPERS = {
+  slider: { name:'Глитч', duration:1.24, active:.32, end:.97, reach:127, damage:30,
+    cooldown:1.41, drive:[.14,.36,200], contacts:[
+      {active:.32,end:.42,damage:7,blockDamage:1,stun:.32,push:15,height:50},
+      {active:.59,end:.69,damage:8,blockDamage:1,stun:.32,push:21,height:141},
+      {active:.86,end:.97,damage:15,blockDamage:2,stun:.5,push:86,height:180,launch:360}
+    ] },
   rider: { name:'Турбовинт', duration:1.12, active:.48, end:.73, reach:129, damage:29,
     cooldown:1.27, drive:[.14,.55,210], height:116, push:112, stun:.51 },
   bomzh: { name:'Рыгатня', duration:1.28, active:.46, end:.84, reach:255, damage:25,
@@ -25,12 +34,35 @@ export function chargeSuper(f,dt,bonus=0) {
   f.charge = charge >= 1-1e-9 ? 1 : charge;
 }
 
+function ease(time,start,end) {
+  const t = Math.max(0,Math.min(1,(time-start)/(end-start)));
+  return t*t*(3-2*t);
+}
+
 export function attackTravel(attack,time) {
   const drive = attackStats(attack).drive;
   if (!drive) return 0;
   const [start,end,travel] = drive;
-  const t = Math.max(0,Math.min(1,(time-start)/(end-start)));
-  return travel * (attack.type==='wheel' ? t : t*t*(3-2*t));
+  if (attack.type==='wheel') return travel*Math.max(0,Math.min(1,(time-start)/(end-start)));
+  const x = travel*ease(time,start,end);
+  if (attack.type==='rebound') return x-55*ease(time,0,.2);
+  if (attack.type==='super' && attack.id==='slider') {
+    // Pull back between the three bursts, even when the previous dash was clipped by contact.
+    return x-26*ease(time,.39,.48)+58*ease(time,.48,.60)-27*ease(time,.66,.75)+78*ease(time,.75,.87);
+  }
+  return x;
+}
+
+// Only consume a window once the target is actually in range. Missing the
+// opening slide still leaves two chances to connect.
+export function attackContact(a) {
+  if (!a || a.hit) return null;
+  const stats = attackStats(a);
+  if (a.time < stats.active || a.time > stats.end) return null;
+  if (!stats.contacts) return stats;
+  const index = stats.contacts.findIndex(hit=>a.time>=hit.active && a.time<=hit.end);
+  if (index<0 || index===a.lastContact) return null;
+  return {...stats,...stats.contacts[index],index,partial:index<stats.contacts.length-1};
 }
 
 export const BRAKE_DURATION = .46;

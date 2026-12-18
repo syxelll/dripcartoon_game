@@ -3,7 +3,10 @@ import { GLTFLoader } from './vendor/loaders/GLTFLoader.js';
 import { clone } from './vendor/utils/SkeletonUtils.js';
 import {addRiderHead} from './rider-head.js';
 import {addRiderOutfit} from './rider-outfit.js';
-import {mountRider,RIDE_INTRO} from './rider-motion.js?v=super1';
+import {mountRider,RIDE_INTRO} from './rider-motion.js?v=slider1';
+import {addSliderHead} from './slider-head.js';
+import {addSliderOutfit} from './slider-outfit.js';
+import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js';
 
 // Keep visual body size, movement and hit distances in the same world scale.
 export const FIGHTER_HEIGHT = 1.8;
@@ -34,6 +37,9 @@ export const CHARACTER_ROSTER = {
   },
   rider: {
     name: 'Моноколёсник', clips: fightClips(''), base: 'character1'
+  },
+  slider: {
+    name: 'Слайдер', clips: fightClips(''), base: 'character1'
   }
 };
 
@@ -247,7 +253,8 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     mesh.scale.setScalar(scale);
     mesh.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
     pivot.rotation.y = Math.PI / 2;
-    const accessories = id === 'rider' ? [addRiderHead(mesh), addRiderOutfit(mesh)] : [];
+    const accessories = id === 'rider' ? [addRiderHead(mesh), addRiderOutfit(mesh)] :
+      id === 'slider' ? [addSliderHead(mesh), addSliderOutfit(mesh)] : [];
 
     const marker = new THREE.Mesh(
       new THREE.RingGeometry(.36, .377, 64),
@@ -281,6 +288,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       root.add(shade);
     }
     const rider = id === 'rider' ? mountRider(root,pivot,mesh,soles,FIGHTER_WORLD_UNITS) : null;
+    const slider = id === 'slider' ? createSliderMotion(root,mesh) : null;
     const spit = id === 'bomzh' ? makeSpitPose(root,mesh) : null;
     const contact = new THREE.Vector3();
     function groundFeet(allowLift) {
@@ -320,6 +328,8 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       if (f.dodgeTime > 0) return mapping.dodge;
       if (f.attack) {
         const attack = f.attack;
+        const custom = slider && sliderClip(attack,mapping);
+        if (custom) return custom;
         if (attack.type === 'super') return id==='character1' ? mapping.finisher : mapping.idle;
         if (attack.type === 'wheel' || attack.type==='shoulder') return mapping.idle;
         if (attack.type === 'spinKick') return mapping.kicks[0];
@@ -335,7 +345,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       if (f.y < floor || f.jumpPhase === 'prepare' || f.jumpPhase === 'land') return mapping.jump;
       if (f.crouching) return mapping.crouch;
       // A frozen frame during pause or hit stop isn't a stop at an arena edge.
-      if (!rider && f.moving && (f.x !== lastX || (dt === 0 && active.getClip().name === mapping.walk))) return mapping.walk;
+      if (!rider && !slider && f.moving && (f.x !== lastX || (dt === 0 && active.getClip().name === mapping.walk))) return mapping.walk;
       return mapping.idle;
     }
 
@@ -367,6 +377,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
 
     function update(f, dt, floor, introTime = null) {
       rider?.restore();
+      slider?.restore();
       spit?.restore();
       const inIntro = introTime != null && !!mapping.intro;
       const fresh = lastFighter !== f;
@@ -412,7 +423,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
         const solar = attack.type==='super' && id==='character1';
         const sample = solar ? (phase<.48 ? phase*.68 : phase<.68 ?
           .3264+(phase-.48)*2.12 : .7504+(phase-.68)*.78) : start + phase * (1 - start);
-        active.time = duration*sample;
+        active.time = duration*((slider && sliderSample(attack)) ?? sample);
       } else if (jumping) {
         active.time = Math.min(duration, f.jumpAnimTime || 0);
       } else if (walking) {
@@ -436,6 +447,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
           name === mapping.getup || name === mapping.finisher);
       }
       rider?.update(f,dt,floor,name,fresh,introTime);
+      slider?.update(f,dt,name,fresh,introTime);
       if (f.attack?.type==='super' && f.hp>0) spit?.update(f.attack.time);
       lastX = f.x;
       lastFighter = f;
@@ -456,7 +468,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     }
     return {
       id, root, mesh, head:mesh.getObjectByName('headx'), mixer, actions, update, dispose,
-      introDuration: rider ? RIDE_INTRO : clips.get(mapping.intro)?.duration ?? 0,
+      introDuration: rider ? RIDE_INTRO : slider ? SLIDER_INTRO : clips.get(mapping.intro)?.duration ?? 0,
       get activeClip() { return active.getClip().name; }
     };
   });

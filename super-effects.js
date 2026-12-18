@@ -226,7 +226,7 @@ function createEmitter(scene,map) {
 
   function update(model,f,other) {
     const attack=f.attack;
-    const superMove=attack?.type==='super';
+    const superMove=attack?.type==='super' && attack.id!=='slider';
     root.visible=superMove || attack?.type==='wheel';
     if(!root.visible)return;
     const id=superMove?attack.id:'rider';

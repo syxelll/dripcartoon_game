@@ -4,14 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>DRIPCARTOON — Fight Club</title>
-  <link rel="icon" href="assets/portraits/rider.png">
+  <link rel="icon" href="assets/portraits/slider.png">
   <link rel="preload" href="assets/fonts/russo.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="style.css?v=super1">
+  <link rel="stylesheet" href="style.css?v=slider1">
 </head>
 <body data-state="loading">
 <main aria-label="Файтинг Dripcartoon">
   <canvas id="arena" aria-label="Боевая арена"></canvas>
   <img hidden data-fighter="character1" src="./assets/portraits/character1.png" alt="">
+  <img hidden data-fighter="rider" src="./assets/portraits/rider.png" alt="">
   <header>
     <h1>DRIP<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 1H6L3 14h6L7 24 22 8h-9l5-7Z"/></svg><span>CARTOON</span></h1>
     <nav aria-label="Настройки">
@@ -24,8 +25,8 @@
   <section class="hud" aria-label="Счёт">
     <div class="fighter p1">
         <label class="identity">
-          <span class="portrait"><img data-fighter="rider" src="./assets/portraits/rider.png" id="portrait1" alt=""></span>
-          <span class="name" id="name1">Моноколёсник</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          <span class="portrait"><img data-fighter="slider" src="./assets/portraits/slider.png" id="portrait1" alt=""></span>
+          <span class="name" id="name1">Слайдер</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           <span class="player" >P1</span>
           <select id="fighter1" aria-label="Боец 1"></select>
         </label>
@@ -33,7 +34,7 @@
         <div class="stats">
           <div id="wins1" class="wins"><i></i><i></i></div>
           <div class="super" id="super1" role="meter" aria-label="Заряд суперудара первого игрока" aria-valuemin="0" aria-valuemax="100">
-            <span class="super-key">R</span><span class="super-name">Турбовинт</span><i class="super-bar"></i>
+            <span class="super-key">R</span><span class="super-name">Глитч</span><i class="super-bar"></i>
           </div>
           <b id="life1">100</b>
         </div>
@@ -96,6 +97,10 @@
       <tr><td>Бросок вблизи</td><td>E</td><td>4</td></tr>
       <tr><td>Уклон</td><td>Q</td><td>5</td></tr>
       <tr class="special-keys"><td>Суперудар</td><td>R</td><td>6</td></tr>
+      <tr><th colspan="3">Приёмы Слайдера</th></tr>
+      <tr><td>Толчок</td><td>Вперёд + J</td><td>Вперёд + 1</td></tr>
+      <tr><td>Подкат</td><td>Вперёд + K</td><td>Вперёд + 2</td></tr>
+      <tr><td>Рикошет</td><td>Назад + K</td><td>Назад + 2</td></tr>
       <tr><th colspan="3">Приёмы Моноколёсника</th></tr>
       <tr><td>Удар плечом</td><td>Вперёд + J</td><td>Вперёд + 1</td></tr>
       <tr><td>Удар колесом</td><td>Вперёд + K</td><td>Вперёд + 2</td></tr>
@@ -105,6 +110,7 @@
     <h3>Суперудары</h3>
     <p>Каждый раунд начинается с полным зарядом. Суперудар снова доступен, когда шкала под здоровьем заполнится. Попадания ускоряют зарядку.</p>
     <ul class="special-list">
+      <li><b>Глитч</b> — Слайдер бьёт в подкате, наносит прямой удар и подбрасывает соперника апперкотом.</li>
       <li><b>Турбовинт</b> — Моноколёсник разгоняется и бьёт колесом с разворота.</li>
       <li><b>Рыгатня</b> — Бомж бьёт струёй на расстоянии.</li>
       <li><b>Солнечный кулак</b> — Оранж проводит огненный апперкот.</li>
@@ -113,6 +119,6 @@
     <p>Матч до двух побед. Пробел пропускает интро. Esc ставит бой на паузу.</p>
   </dialog>
 </main>
-<script type="module" src="./game.js?v=super1"></script>
+<script type="module" src="./game.js?v=slider1"></script>
 </body>
 </html>

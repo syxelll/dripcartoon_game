@@ -128,6 +128,7 @@ body:not([data-state="menu"]) .identity :is(select,svg) {display:none}
   transform:skew(-8deg);line-height:1;
 }
 .super[data-fighter="rider"] {--accent:#f0fb47}
+.super[data-fighter="slider"] {--accent:#55f9ff}
 .super[data-fighter="bomzh"] {--accent:#93ff71}
 .super[data-fighter="character1"] {--accent:#ffab47}
 .p2 .super {flex-direction:row-reverse}
