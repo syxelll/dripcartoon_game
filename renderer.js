@@ -4,9 +4,8 @@ import {createSuperEffects} from './super-effects.js?v=slider1';
 import {createSliderEffects} from './slider-effects.js';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
-import {OUTDOOR_LOOK} from './outdoor/look-preset.js?v=cinematic1';
+import {loadSchoolToilet} from './school-toilet.js?v=school1';
 import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=slider1';
-import {loadOutdoorTemplates, createOutdoorWorld, createReferenceLook, OUTDOOR_LOCATIONS} from './outdoor/environment.js?v=cinematic1';
 
 const STAGE_X = 13;
 const STAGE_Z = .3;
@@ -66,9 +65,6 @@ export function createArena(canvas,initialCharacters) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  const bounce = new THREE.DirectionalLight('#d8ecff',1.5);
-  bounce.position.set(-4,3,8);
-  scene.add(bounce);
   const effects = createCombatEffects(scene, {mobile});
   const superEffects = createSuperEffects(scene);
   const sliderEffects = createSliderEffects(scene);
@@ -78,52 +74,29 @@ export function createArena(canvas,initialCharacters) {
   actorLayer.position.set(STAGE_X,.015,STAGE_Z);
   scene.add(actorLayer);
   const locations = [
-    {id:'rooftop', name:'Крыши Москвы'},
-    {id:'kitay-gorod', name:'Китай-город · ночь'},
-    ...OUTDOOR_LOCATIONS
+    {id:'rooftop', name:'Крыши Москвы', exposure:1.12, pitch:.13,
+      load:()=>createRooftop(STAGE_X,mobile)},
+    {id:'kitay-gorod', name:'Китай-город', exposure:1.08, pitch:-.016,
+      load:()=>loadKitayGorod({mobile,x:STAGE_X})},
+    {id:'toilet', name:'Школьный туалет', exposure:1.05, pitch:.048, maxCameraY:3,
+      load:()=>loadSchoolToilet({mobile,x:STAGE_X})}
   ];
-  let models = [], introCamera, stageKind;
-  let rooftop, world, look, kitay, daylightBackground, daylightFog;
+  const stages = new Map();
+  let models = [], introCamera, stage, locationInfo;
   let width = 0, height = 0, lastAnimationTime = 0;
   let cameraDistance = 0, focusX = STAGE_X, focusY = 1;
 
   async function setStage(kind) {
-    if (!locations.some(stage => stage.id === kind)) throw new Error('Unknown arena: ' + kind);
-    const night = kind === 'kitay-gorod';
-    const onRoof = kind === 'rooftop';
-    const outdoors = !night && !onRoof;
-    if (night && !kitay) {
-      kitay = await loadKitayGorod({mobile,x:STAGE_X});
-      scene.add(kitay.root);
-    }
-    if (onRoof && !rooftop) {
-      rooftop = await createRooftop(STAGE_X,mobile);
-      scene.add(rooftop.root);
-    }
-    if (outdoors && !world) {
-      const templates = await loadOutdoorTemplates({assetBase:'./assets/outdoor/'});
-      look = createReferenceLook(scene,renderer,templates,{shadowSize:mobile?1024:2048,samples:mobile?0:2});
-      look.post.enabled = !mobile;
-      look.resize(canvas.clientWidth,canvas.clientHeight);
-      daylightBackground = scene.background;
-      daylightFog = scene.fog;
-      world = createOutdoorWorld(templates, {
-        radius:0, sectionForIndex:()=>stageKind, foreground:false, fire:false, wind:true, lowQuality:mobile
-      });
-      scene.add(world.root);
-    }
-    stageKind = kind;
-    bounce.visible = outdoors;
-    if (rooftop) rooftop.root.visible = onRoof;
-    if (kitay) kitay.root.visible = night;
-    if (world) {
-      world.root.visible = look.sun.visible = look.ambient.visible = outdoors;
-      if (outdoors) world.update({x:STAGE_X,camera});
-    }
-    actorLayer.position.z = night ? .9 : STAGE_Z;
-    scene.background = onRoof ? rooftop.sky : night ? new THREE.Color('#101d2e') : daylightBackground;
-    scene.fog = outdoors ? daylightFog : null;
-    renderer.toneMappingExposure = onRoof ? 1.12 : night ? 1.08 : OUTDOOR_LOOK.settings.exposure;
+    const info = locations.find(entry=>entry.id===kind);
+    if (!info) throw new Error('Unknown arena: ' + kind);
+    if (!stages.has(kind)) stages.set(kind,await info.load());
+    if (stage) scene.remove(stage.root);
+    stage = stages.get(kind);
+    locationInfo = info;
+    scene.add(stage.root);
+    actorLayer.position.z = kind==='kitay-gorod' ? .9 : STAGE_Z;
+    scene.background = stage.sky ?? new THREE.Color('#101d2e');
+    renderer.toneMappingExposure = info.exposure;
     cameraDistance = 0;
     canvas.dataset.environment = 'ready';
     canvas.dataset.stage = kind;
@@ -147,7 +120,7 @@ export function createArena(canvas,initialCharacters) {
   ]);
 
   function frameFight(fighters,dt,time,shake,floor,menu) {
-    const night = stageKind === 'kitay-gorod';
+    const night = locationInfo.id === 'kitay-gorod';
     // A prone rig extends beyond its standing origin. Track the torso on the way down.
     const points = fighters.map(f => {
       const prone = f.throwPose ? f.throwPose.framing ?? 0 : f.hp <= 0 ? 1 : Math.min(1,f.getupTime*4);
@@ -174,7 +147,8 @@ export function createArena(canvas,initialCharacters) {
     target.set(focusX,focusY,actorLayer.position.z);
     camera.position.set(
       focusX+orbit+Math.sin(time*96)*impulse*.009,
-      focusY + cameraDistance*(night ? -.016 : .13) + Math.cos(time*72)*impulse*.004,
+      Math.min(locationInfo.maxCameraY ?? Infinity,
+        focusY + cameraDistance*locationInfo.pitch + Math.cos(time*72)*impulse*.004),
       actorLayer.position.z+cameraDistance-impulse*.011
     );
     camera.lookAt(target);
@@ -211,13 +185,12 @@ export function createArena(canvas,initialCharacters) {
       camera.aspect=w/h;
       camera.updateProjectionMatrix();
       cameraDistance=0;
-      look?.resize(w,h);
     }
     const dt = Math.min(.067, Math.max(0,time-lastAnimationTime));
     lastAnimationTime=time;
     const star = introTime == null ? null : models.find(model => model.introDuration > 0);
     models.forEach((model,i) => {
-      model.root.scale.setScalar(stageKind==='kitay-gorod' ? .92 : 1);
+      model.root.scale.setScalar(locationInfo.id==='kitay-gorod' ? .92 : 1);
       model.root.visible = !star || model===star;
       model.update(fighters[i],dt,floor,model===star ? introTime : null);
     });
@@ -227,21 +200,8 @@ export function createArena(canvas,initialCharacters) {
     effects.update(dt,view);
     superEffects.update(models,fighters);
     sliderEffects.update(models,fighters,dt);
-    if (stageKind === 'rooftop') {
-      rooftop.update(reducedMotion.matches ? 0 : time,view);
-      renderer.render(scene,view);
-    } else if (stageKind === 'kitay-gorod') {
-      kitay.update?.(time);
-      renderer.render(scene,view);
-    } else {
-      look.follow(focusX);
-      world.update({x:focusX,time,dt,camera:view});
-      if (star) {
-        target.setFromMatrixPosition(star.root.matrixWorld);
-        target.y += 1;
-      }
-      look.render(view,target,dt);
-    }
+    stage.update?.(reducedMotion.matches ? 0 : time,view);
+    renderer.render(scene,view);
   }
 
   return {
