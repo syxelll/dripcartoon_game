@@ -7,6 +7,8 @@ import {mountRider,RIDE_INTRO} from './rider-motion.js?v=slider1';
 import {addSliderHead} from './slider-head.js?v=glide3';
 import {addSliderOutfit} from './slider-outfit.js?v=glide3';
 import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js?v=glide3';
+import {wear} from './streetwear.js?v=store1';
+import {createArm} from './arm-pose.js';
 
 // Keep visual body size, movement and hit distances in the same world scale.
 export const FIGHTER_HEIGHT = 1.8;
@@ -27,6 +29,9 @@ function fightClips(prefix) {
 }
 
 export const CHARACTER_ROSTER = {
+  rookie: {
+    name: 'Новичок', clips: fightClips(''), base: 'character1'
+  },
   character1: {
     name: 'Оранж', url: './assets/character1.glb',
     clips: {...fightClips(''), intro: 'intro_orange_middlefinger'}
@@ -227,6 +232,24 @@ function makeSpitPose(root,mesh) {
   };
 }
 
+// Relax the guard to show both sleeves and the chest print in the fitting room.
+function fittingPose(root,mesh) {
+  const arms = [-1,1].map(side=>({side,...createArm(mesh,side)}));
+  const upper=new THREE.Vector3(), lower=new THREE.Vector3(), inverse=new THREE.Matrix4();
+  return {
+    restore() { for(const arm of arms)arm.restore(); },
+    apply() {
+      root.updateWorldMatrix(true,true);
+      inverse.copy(root.matrixWorld).invert();
+      for(const {side,pose} of arms) {
+        upper.set(-.16,-1,.43*side);
+        lower.set(side>0 ? .05 : .32,-1,.32*side);
+        pose(inverse,1,upper,lower);
+      }
+    }
+  };
+}
+
 /** Each slot owns its skeleton and animation mixer, including mirror matches. */
 export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
   const assets = await Promise.all(ids.map(loadAsset));
@@ -256,6 +279,18 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     const accessories = id === 'rider' ? [addRiderHead(mesh), addRiderOutfit(mesh)] : [];
     const coat = id === 'slider' ? addSliderOutfit(mesh) : null;
     const hair = id === 'slider' ? addSliderHead(mesh) : null;
+    const fitting = id === 'rookie' ? fittingPose(root,mesh) : null;
+    let undress = fitting && wear(mesh);
+    let worn;
+    function setOutfit(outfit={}) {
+      if (!fitting) return;
+      // The profile mutates in place. Compare a snapshot so opening another
+      // menu doesn't rebuild the same skinned gear and shader materials.
+      if (worn && ['head','face','top','legs','shoes'].every(slot=>worn[slot]===outfit[slot])) return;
+      undress();
+      undress=wear(mesh,outfit);
+      worn={...outfit};
+    }
 
     const marker = new THREE.Mesh(
       new THREE.RingGeometry(.36, .377, 64),
@@ -331,7 +366,10 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
         const attack = f.attack;
         const custom = slider && sliderClip(attack,mapping);
         if (custom) return custom;
-        if (attack.type === 'super') return id==='character1' ? mapping.finisher : mapping.idle;
+        if (attack.type === 'super') {
+          if (id==='rookie') return mapping.punches[1];
+          return id==='character1' ? mapping.finisher : mapping.idle;
+        }
         if (attack.type === 'wheel' || attack.type==='shoulder') return mapping.idle;
         if (attack.type === 'spinKick') return mapping.kicks[0];
         if (attack.type === 'kick') {
@@ -377,6 +415,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     }
 
     function update(f, dt, floor, introTime = null) {
+      fitting?.restore();
       rider?.restore();
       slider?.restore();
       spit?.restore();
@@ -424,7 +463,11 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
         const solar = attack.type==='super' && id==='character1';
         const sample = solar ? (phase<.48 ? phase*.68 : phase<.68 ?
           .3264+(phase-.48)*2.12 : .7504+(phase-.68)*.78) : start + phase * (1 - start);
-        active.time = duration*((slider && sliderSample(attack)) ?? sample);
+        if (attack.type==='super' && id==='rookie') {
+          // Align the extended right fist in Cross with the dash contact.
+          const ease=THREE.MathUtils.smoothstep, t=attack.time;
+          active.time=duration*(.12*ease(t,0,.26)+.32*ease(t,.26,.44)+.56*ease(t,.45,.92));
+        } else active.time = duration*((slider && sliderSample(attack)) ?? sample);
       } else if (jumping) {
         active.time = Math.min(duration, f.jumpAnimTime || 0);
       } else if (walking) {
@@ -449,6 +492,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       }
       rider?.update(f,dt,floor,name,fresh,introTime);
       slider?.update(f,dt,name,fresh,introTime);
+      if (f.preview) fitting?.apply();
       coat?.update(f,dt,introTime);
       hair?.update(f,dt,introTime);
       if (f.attack?.type==='super' && f.hp>0) spit?.update(f.attack.time);
@@ -459,6 +503,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     }
 
     function dispose() {
+      undress?.();
       rider?.dispose();
       hair?.dispose();
       coat?.dispose();
@@ -472,7 +517,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       for (const {shade} of soles) shade.material.dispose();
     }
     return {
-      id, root, mesh, head:mesh.getObjectByName('headx'), mixer, actions, update, dispose,
+      id, root, mesh, head:mesh.getObjectByName('headx'), mixer, actions, update, dispose, setOutfit,
       introDuration: rider ? RIDE_INTRO : slider ? SLIDER_INTRO : clips.get(mapping.intro)?.duration ?? 0,
       get activeClip() { return active.getClip().name; }
     };

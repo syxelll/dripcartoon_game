@@ -71,9 +71,12 @@ await import('dc/game.js');
 
 def build(destination):
     html = (ROOT / "index.html").read_text(encoding="utf-8")
-    css = (ROOT / "style.css").read_text(encoding="utf-8")
     html = re.sub(r'<link rel="preload" [^>]+>', "", html)
-    html = re.sub(r'<link rel="stylesheet" [^>]+>', lambda m: "<style>" + css + "</style>", html)
+    def stylesheet(match):
+        css = (ROOT / match[1]).read_text(encoding="utf-8")
+        return "<style>" + css + "</style>"
+
+    html = re.sub(r'<link rel="stylesheet" href="([^"?]+)(?:\?[^"]*)?">', stylesheet, html)
     for path in [*ASSETS.glob("fonts/*.ttf"), *ASSETS.glob("portraits/*.png")]:
         key = path.relative_to(ROOT).as_posix()
         url = data_url(path)

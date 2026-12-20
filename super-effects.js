@@ -7,6 +7,7 @@ const color = hex => new THREE.Color(hex);
 const acid = color(0xa6ec1b), green = color(0x43b816), shadow = color(0x187830);
 const lemon = color(0xf8ff91), lime = color(0xcfff19), ice = color(0xf6ffdb);
 const red = color(0xff3d0a), amber = color(0xff9818), white = color(0xfffbc4);
+const cobalt = color(0x255aff), cyan = color(0x42eaff), flash = color(0xf4ffff);
 const surface = {toneMapped:false, fog:false, depthWrite:false, transparent:true};
 const fade = (t,a,b,c,d) => smoothstep(t,a,b)*(1-smoothstep(t,c,d));
 const streamBands = [
@@ -202,6 +203,43 @@ function createEmitter(scene,map) {
     }
   }
 
+  function lightning(t) {
+    const power=fade(t,.03,.22,.52,.76);
+    const rush=fade(t,.22,.42,.54,.73);
+    glow(0,0,.14,.9+.54*rush,cyan,power);
+    if(!power)return;
+    // The charge collapses into the slipstream of the right cross. Sample
+    // the zigzags on the attack clock so that hit stop freezes every branch.
+    const tick=Math.floor(t*21);
+    for(let branch=0;branch<5;branch++) {
+      const angle=PI+(branch-2)*(1.25-1.09*rush);
+      const dx=cos(angle), dy=sin(angle);
+      const length=(.22+.08*sin(7*branch+tick)+rush*(1.32-.2*Math.abs(branch-2)))*power;
+      for(let layer=0;layer<2;layer++) {
+        const tint=layer ? flash : cobalt;
+        for(let i=0;i<=8;i++){
+          const u=i/8;
+          const kink=.081*sin(9*branch+tick+4*i)*sin(u*PI)*length;
+          const w=(layer ? .008 : .025)*power*(1-u);
+          // Let the long tails pass behind the fighter's face and torso.
+          const z=.15-.7*rush*smoothstep(u,.15,.55);
+          edge(i,u*length*dx-kink*dy,u*length*dy+kink*dx,z+.01*layer,
+            -dy*w,dx*w,tint,layer ? flash : cyan,power);
+        }
+      }
+    }
+    // A broken halo opens up at full extension and disperses into sparks.
+    const spread=smoothstep(t,.4,.76);
+    for(let i=0;i<3;i++){
+      const angle=9*t+i*tau/3;
+      arc(0,0,.16,.15+.38*spread,angle,1.72,.022*power,cyan,flash,power);
+    }
+    for(let i=0;i<16;i++){
+      const a=i*2.4,r=.13+(.28+.44*(i%4)/3)*spread;
+      streak(r*cos(a),r*sin(a),.17,a,.23*rush,.015,cyan,flash,rush);
+    }
+  }
+
   function turbine(t,superMove) {
     const power=superMove?fade(t,.02,.38,.76,1.03):fade(t,.04,.18,.28,.52)*.64;
     const surge=superMove?fade(t,.26,.49,.69,.97):power;
@@ -232,7 +270,7 @@ function createEmitter(scene,map) {
     const id=superMove?attack.id:'rider';
     if(source!==model) {
       source=model;
-      const name={bomzh:'c_lips_topx',character1:'middle1l',rider:'Motor and tyre'}[id];
+      const name={bomzh:'c_lips_topx',character1:'middle1l',rookie:'middle1r',rider:'Motor and tyre'}[id];
       anchor=model.root.getObjectByName(name) || model.head || model.root;
     }
     anchor.getWorldPosition(root.position);
@@ -249,6 +287,7 @@ function createEmitter(scene,map) {
       const drop=clamp((target.y-other.root.position.y-root.position.y)/scale+1.14,-.59,-.14);
       spray(attack.time,reach,drop,attack.hit);
     } else if(id==='character1')solar(attack.time);
+    else if(id==='rookie')lightning(attack.time);
     else turbine(attack.time,superMove);
     commit();
     drops.commit();

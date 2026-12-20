@@ -1,11 +1,12 @@
 import * as THREE from './vendor/three.module.js';
 import {createCombatEffects} from './combat-effects.js?v=rider1';
-import {createSuperEffects} from './super-effects.js?v=slider1';
+import {createSuperEffects} from './super-effects.js?v=store1';
+import {createShowroom} from './showroom.js?v=store1';
 import {createSliderEffects} from './slider-effects.js?v=glide3';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
 import {loadSchoolToilet} from './school-toilet.js?v=toilet2';
-import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=glide3';
+import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=store1';
 
 const STAGE_X = 13;
 const STAGE_Z = .3;
@@ -54,7 +55,7 @@ async function loadIntroCamera() {
   };
 }
 
-export function createArena(canvas,initialCharacters) {
+export function createArena(canvas,initialCharacters,outfit) {
   const mobile = matchMedia('(pointer:coarse)').matches;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
@@ -73,6 +74,7 @@ export function createArena(canvas,initialCharacters) {
   const actorLayer = new THREE.Group();
   actorLayer.position.set(STAGE_X,.015,STAGE_Z);
   scene.add(actorLayer);
+  const showroom=createShowroom(scene,STAGE_X,document.querySelector('#turntable'));
   const locations = [
     {id:'rooftop', name:'Крыши Москвы', exposure:1.12, pitch:.13,
       load:()=>createRooftop(STAGE_X,mobile)},
@@ -109,6 +111,7 @@ export function createArena(canvas,initialCharacters) {
       actorLayer.remove(model.root);
     }
     models = loaded;
+    models[0].setOutfit(outfit);
     canvas.dataset.character = 'ready';
   }
 
@@ -116,6 +119,7 @@ export function createArena(canvas,initialCharacters) {
   const ready = Promise.all([
     setStage(locations.find(stage => stage.id === requested)?.id ?? 'rooftop'),
     setCharacters(initialCharacters),
+    showroom.show('rookie',outfit),
     loadIntroCamera().then(value => { introCamera = value; })
   ]);
 
@@ -190,7 +194,7 @@ export function createArena(canvas,initialCharacters) {
     return rideView;
   }
 
-  function render(fighters,time,shake,floor,introTime,menu) {
+  function render(fighters,time,shake,floor,introTime,menu,lobby) {
     const w=canvas.clientWidth, h=canvas.clientHeight;
     if (!w || !h) return;
     if (w !== width || h !== height) {
@@ -203,6 +207,14 @@ export function createArena(canvas,initialCharacters) {
     }
     const dt = Math.min(.067, Math.max(0,time-lastAnimationTime));
     lastAnimationTime=time;
+    actorLayer.visible=!lobby;
+    showroom.stand.visible=!!lobby;
+    if (lobby) {
+      const view=showroom.frame(w,h,reducedMotion.matches ? 0 : dt,actorLayer.position.z);
+      stage.update?.(reducedMotion.matches ? 0 : time,view);
+      renderer.render(scene,view);
+      return;
+    }
     const star = introTime == null ? null : models.find(model => model.introDuration > 0);
     models.forEach((model,i) => {
       model.root.scale.setScalar(locationInfo.id==='kitay-gorod' ? .92 : 1);
@@ -220,7 +232,11 @@ export function createArena(canvas,initialCharacters) {
   }
 
   return {
-    render, ready, setCharacters, setStage, locations,
+    render, ready, setCharacters, setStage, locations, showroom,
+    dress(next) {
+      outfit=next;
+      models[0].setOutfit(outfit);
+    },
     get introDuration() { return models.find(model => model.introDuration > 0)?.introDuration ?? 0; },
     resetEffects() { effects.reset(); superEffects.reset(); sliderEffects.reset(); cameraDistance=0; },
     hit(x, height, options) {

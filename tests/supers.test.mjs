@@ -6,7 +6,7 @@ import {startAttack, finishAttack, attackStats, attackTravel, chargeSuper, brake
 const ready = id => ({id, charge:1, hp:100, jumpPhase:'ground', speed:120, punchQueue:1});
 
 test('Each fighter has an independent, single-use super with its own hit window', () => {
-  const values = {rider:29,bomzh:25,character1:32,slider:30};
+  const values = {rider:29,bomzh:25,character1:32,slider:30,rookie:28};
   assert.deepEqual(Object.keys(SUPERS).sort(),Object.keys(CHARACTER_ROSTER).sort());
   for (const id of Object.keys(CHARACTER_ROSTER)) {
     const f = ready(id), opponent = ready(id);
@@ -43,7 +43,7 @@ test('Rejected commands preserve the meter and pending punch', () => {
 });
 
 test('Dashes stop at their design distances regardless of tick frequency', () => {
-  for (const [id,type,total] of [['rider','super',210],['character1','super',82],['bomzh','super',0],
+  for (const [id,type,total] of [['rookie','super',145],['rider','super',210],['character1','super',82],['bomzh','super',0],
     ['rider','wheel',68],['rider','shoulder',72],['rider','spinKick',0]]) {
     const f=ready(id);
     assert.ok(startAttack(f,type));

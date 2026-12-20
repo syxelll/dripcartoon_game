@@ -6,15 +6,19 @@
   <title>DRIPCARTOON — Fight Club</title>
   <link rel="icon" href="assets/portraits/slider-glide.png">
   <link rel="preload" href="assets/fonts/russo.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="style.css?v=slider1">
+  <link rel="stylesheet" href="style.css?v=store1">
+  <link rel="stylesheet" href="assets/lobby.css?v=store1">
 </head>
 <body data-state="loading">
 <main aria-label="Файтинг Dripcartoon">
   <canvas id="arena" aria-label="Боевая арена"></canvas>
   <img hidden data-fighter="character1" src="./assets/portraits/character1.png" alt="">
   <img hidden data-fighter="rider" src="./assets/portraits/rider.png" alt="">
+  <img hidden data-fighter="rookie" src="./assets/portraits/rookie.png" alt="">
   <header>
+    <button id="backHome" aria-label="В главное меню" title="В главное меню"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H3m8-8-8 8 8 8"/></svg></button>
     <h1>DRIP<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 1H6L3 14h6L7 24 22 8h-9l5-7Z"/></svg><span>CARTOON</span></h1>
+    <div id="wallet" aria-label="Баланс"></div>
     <nav aria-label="Настройки">
       <button id="help" aria-label="Управление" title="Управление"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.2m3.8 0h.2m3.8 0h.2M18 9h.2M6 12h.2m3.8 0h.2m3.8 0h.2M18 12h.2M8 15h8"/></svg><span>Управление</span></button>
       <button id="sound" aria-label="Звук" aria-pressed="false" title="Звук"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 5 9H2v6h3l6 5Z"/><path class="mute" d="m16 10 5 5m-5 0 5-5"/><path class="loud" d="M15 8a6 6 0 0 1 0 8m3-11a9 9 0 0 1 0 14"/></svg></button>
@@ -22,6 +26,32 @@
       <button id="pause" title="Пауза (Esc)" aria-label="Пауза"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button>
     </nav>
   </header>
+  <section id="lobby" aria-label="Главное меню">
+    <div id="turntable" role="slider" aria-label="Вращать бойца" aria-valuemin="0" aria-valuemax="360" aria-valuenow="0" tabindex="0"></div>
+    <div id="homeMenu">
+      <div class="brand" aria-label="DRIP CARTOON">
+        <span>DRIP<svg viewBox="0 0 68 85" aria-hidden="true"><path d="M22 4h42L40 32h18L8 81l11-36H3Z"/></svg></span>
+        <span>CARTOON</span>
+      </div>
+      <div id="homeActions"></div>
+    </div>
+    <div id="shelf">
+      <div id="shelfTitle"></div>
+      <div id="filters"></div>
+      <div id="listing" tabindex="-1"></div>
+    </div>
+    <div id="previewDetails"></div>
+    <output id="notice" aria-live="polite"></output>
+    <small id="unsaved" hidden>Нет доступа к хранилищу. Прогресс сохранится только до закрытия игры.</small>
+  </section>
+  <dialog id="checkout" aria-labelledby="checkoutTitle">
+    <form method="dialog">
+      <h2 id="checkoutTitle"></h2>
+      <button aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </form>
+    <div id="checkoutText"></div>
+    <button id="confirmBuy" class="gold"></button>
+  </dialog>
   <section class="hud" aria-label="Счёт">
     <div class="fighter p1">
         <label class="identity">
@@ -81,8 +111,9 @@
   </div>
   <section id="overlay">
     <h2 id="result">Пауза</h2>
+    <div id="earnings" aria-live="polite"></div>
     <button id="resume" class="primary">Продолжить</button>
-    <button id="restart">Выбор бойцов</button>
+    <div class="return-actions"><button id="restart">Выбор бойцов</button><button id="returnHome">Главное меню</button></div>
   </section>
   <div id="loading" role="status"><div class="loader"></div><span>Загружаем арену</span><button hidden>Повторить</button></div>
   <dialog id="instructions" aria-labelledby="controls-title">
@@ -110,6 +141,7 @@
     <h3>Суперудары</h3>
     <p>Каждый раунд начинается с полным зарядом. Суперудар снова доступен, когда шкала под здоровьем заполнится. Попадания ускоряют зарядку.</p>
     <ul class="special-list">
+      <li><b>Пробой</b> — Новичок делает рывок и бьёт правой рукой.</li>
       <li><b>Глитч</b> — Слайдер бьёт в подкате, наносит прямой удар и подбрасывает соперника апперкотом.</li>
       <li><b>Турбовинт</b> — Моноколёсник разгоняется и бьёт колесом с разворота.</li>
       <li><b>Рыгатня</b> — Бомж бьёт струёй на расстоянии.</li>
@@ -119,6 +151,6 @@
     <p>Матч до двух побед. Пробел пропускает интро. Esc ставит бой на паузу.</p>
   </dialog>
 </main>
-<script type="module" src="./game.js?v=glide3"></script>
+<script type="module" src="./game.js?v=store1"></script>
 </body>
 </html>

@@ -14,6 +14,8 @@ export const ATTACKS = {
 // Distances use the same arena units as the other attacks. Drive is the
 // start, end and total travel of the lunge before contact.
 export const SUPERS = {
+  rookie: { name:'Пробой', duration:.92, active:.42, end:.57, reach:120, damage:28,
+    cooldown:1.12, drive:[.22,.44,145], height:174, push:94, stun:.49 },
   slider: { name:'Глитч', duration:1.24, active:.32, end:.97, reach:127, damage:30,
     cooldown:1.41, drive:[.14,.36,200], contacts:[
       {active:.32,end:.42,damage:7,blockDamage:1,stun:.32,push:15,height:50},

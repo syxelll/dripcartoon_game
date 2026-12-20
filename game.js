@@ -1,18 +1,21 @@
 import {beginJump, advanceGroundJump, advanceVertical} from './jump.js?v=cinematic1';
-import {createArena} from './renderer.js?v=glide3';
-import {CHARACTER_ROSTER} from './character.js?v=glide3';
+import {createArena} from './renderer.js?v=store1';
+import {CHARACTER_ROSTER} from './character.js?v=store1';
+import {createProfile,UNLOCKS} from './progression.js?v=store1';
+import {createLobby} from './lobby.js?v=store1';
 import {startAttack, requestPunch, advancePunchBuffer, finishAttack, attackStats,
-  attackTravel, attackContact, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=slider1';
+  attackTravel, attackContact, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=store1';
 import {beginThrow} from './paired-throw.js?v=cinematic1';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#arena');
-const selectedCharacters = ['slider','bomzh'];
+const profile=createProfile();
+const selectedCharacters = ['rookie','bomzh'];
 const portraits = new Map(Array.from(document.querySelectorAll('img[data-fighter]'),
   image => [image.dataset.fighter,image.src]));
 let arena3d;
 try {
-  arena3d = createArena(canvas,selectedCharacters);
+  arena3d = createArena(canvas,selectedCharacters,profile.data.equipped);
 } catch(error) {
   document.body.dataset.state = 'error';
   $('#loading span').textContent = 'Для игры нужен браузер с поддержкой WebGL 2';
@@ -21,6 +24,7 @@ try {
   throw error;
 }
 const FLOOR = 528;
+const lobby=createLobby({profile,portraits,showroom:arena3d.showroom,play:prepareMatch,dress:arena3d.dress});
 const keys = new Set(), keyboardHeld = new Set(), touchPointers = new Map();
 const punchPresses = [0,0], kickPresses = new Set(), throwPresses = new Set(), dodgePresses = new Set();
 const superPresses = new Set();
@@ -121,6 +125,7 @@ function announce(message, duration=0) {
 }
 
 function newMatch(menu=false) {
+  $('#earnings').textContent='';
   wins = [0,0];
   round = 1;
   introTime = 0;
@@ -495,6 +500,14 @@ function advanceRoundEnd(dt) {
     setState('over');
     $('#result').textContent = fighters[wins.indexOf(2)].name+' победил!';
     $('#resume').textContent = 'Реванш';
+    if ($('#mode').value==='cpu') {
+      const reward=profile.completeMatch(wins[0]===2);
+      if (reward) {
+        $('#earnings').textContent='+'+reward.coins+' монет'+
+          reward.unlocked.map(id=>' · Открыт '+CHARACTER_ROSTER[id].name).join('');
+        refreshLocks();
+      }
+    }
   } else {
     const down = fighters.map(f=>f.hp<=0);
     round++;
@@ -545,7 +558,7 @@ function frame(t) {
     }
     if (state !== 'paused' || canvas.clientWidth !== lastWidth || canvas.clientHeight !== lastHeight) {
       updateMeters();
-      arena3d.render(fighters,animationTime,shake,FLOOR,state==='intro'?introTime:null,state==='menu');
+      arena3d.render(fighters,animationTime,shake,FLOOR,state==='intro'?introTime:null,state==='menu',state==='lobby');
       lastWidth = canvas.clientWidth;
       lastHeight = canvas.clientHeight;
     }
@@ -588,14 +601,23 @@ function keyName(e) {
 const controls = new Set([...bindings.flat(),'e','4','q','5','r','6']);
 const dialog = $('#instructions');
 window.addEventListener('keydown',e => {
-  if (dialog.open) return;
+  if (dialog.open || $('#checkout').open) return;
   const key = keyName(e);
+  if (state==='lobby') {
+    if (key==='escape') lobby.back();
+    return;
+  }
+  if (state==='menu' && key==='escape') {
+    e.preventDefault();
+    returnHome();
+    return;
+  }
   if (key === 'escape' || (state === 'intro' && key === 'space')) {
     e.preventDefault();
     if (!e.repeat) state === 'intro' ? startFight() : pause();
     return;
   }
-  if (state === 'menu' && key === 'enter' && !e.repeat && e.target === document.body) newMatch();
+  if (state === 'menu' && key === 'enter' && !e.repeat && e.target === document.body) $('#start').click();
   if (state !== 'fight' || !controls.has(key)) return;
   e.preventDefault();
   if (!e.repeat && !keyboardHeld.has(key)) press(key);
@@ -632,10 +654,14 @@ document.querySelectorAll('[data-key]').forEach(button=>{
   button.addEventListener('contextmenu',event=>event.preventDefault());
 });
 
-$('#start').onclick = () => newMatch();
+$('#start').onclick = () => {
+  if (state==='menu' && ($('#mode').value==='local'||profile.canPlay(selectedCharacters[0]))) newMatch();
+};
 $('#skip').onclick = startFight;
 $('#resume').onclick = () => state === 'over' ? newMatch() : pause();
 $('#restart').onclick = () => newMatch(true);
+$('#returnHome').onclick = returnHome;
+$('#backHome').onclick = () => state==='lobby' ? lobby.back() : returnHome();
 $('#pause').onclick = pause;
 $('#help').onclick = () => {
   if (state==='fight') pause();
@@ -652,20 +678,45 @@ $('#fullscreen').onclick = async () => {
   if (document.fullscreenElement) await document.exitFullscreen();
   else await document.documentElement.requestFullscreen();
 };
-$('#mode').onchange = e => {
-  $('#modeTitle').textContent = e.target.selectedOptions[0].text;
-  $('#opponent-label').textContent = e.target.value === 'cpu' ? 'CPU' : 'P2';
-  updateHUD();
-  e.target.blur();
-};
+function returnHome() {
+  newMatch(true);
+  setState('lobby');
+  lobby.home(selectedCharacters[0]);
+}
+function refreshLocks() {
+  const solo=$('#mode').value==='cpu';
+  for (const option of $('#fighter1').options) {
+    option.disabled=solo && !profile.canPlay(option.value);
+    option.textContent=CHARACTER_ROSTER[option.value].name+
+      (option.disabled?' · '+UNLOCKS[option.value]+' побед':'');
+  }
+}
+function prepareMatch(id,mode) {
+  const select=$('#mode');
+  if (mode) select.value=mode;
+  const solo=select.value==='cpu';
+  if (solo && !profile.canPlay(id)) id=lobby.hero;
+  $('#modeTitle').textContent=select.selectedOptions[0].text;
+  $('#opponent-label').textContent=solo?'CPU':'P2';
+  refreshLocks();
+  $('#fighter1').value=id;
+  if (selectedCharacters[0]===id) newMatch(true);
+  else {
+    selectedCharacters[0]=id;
+    load(arena3d.setCharacters(selectedCharacters));
+  }
+  select.blur();
+}
+$('#mode').onchange = () => prepareMatch(selectedCharacters[0]);
 
-async function load(promise) {
+async function load(promise,initial=false) {
   setState('loading');
   try {
     await promise;
     $('#stage').value = canvas.dataset.stage;
     $('#stageTitle').textContent = $('#stage').selectedOptions[0].text;
-    newMatch(true);
+    if(initial) returnHome();
+    else newMatch(true);
   } catch(error) {
     console.error('Arena loading failed',error);
     setState('error');
@@ -685,5 +736,5 @@ selectedCharacters.forEach((id,i)=>{
     load(arena3d.setCharacters(selectedCharacters));
   };
 });
-load(arena3d.ready);
+load(arena3d.ready,true);
 requestAnimationFrame(frame);
