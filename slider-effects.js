@@ -1,11 +1,12 @@
 import * as T from './vendor/three.module.js';
 
 const cyan = new T.Color(0x20f4ff), pink = new T.Color(0xff2489), white = new T.Color(0xf3ffff);
+const silver = new T.Color(0xb5c6e5), ash = new T.Color(0x758197);
 const {smoothstep,clamp} = T.MathUtils;
 const envelope=(t,a,b,c,d)=>smoothstep(t,a,b)*(1-smoothstep(t,c,d));
 const translucent={transparent:true,depthWrite:false,toneMapped:false,side:T.DoubleSide};
 
-// Combine the major skinned surfaces once. The headphone and hair batch uses
+// Combine the major skinned surfaces once. The swept hair uses
 // the same bind pose in millimetres, rigidly attached to the head joint.
 function silhouette(model,skin) {
   const surfaces=[], head=skin.bones.indexOf(model.head);
@@ -178,10 +179,10 @@ function slot(scene) {
   root.renderOrder=11;
   const {line,star,finish}=strokes(root);
   const origin=new T.Vector3(),p=new T.Vector3(),tip=new T.Vector3();
-  let model,ghosts,feet,hands,time=0,lastX=0,speed=0;
+  let model,ghosts,feet,knees,hands,time=0,lastX=0,speed=0;
   function reset(){
     ghosts?.dispose();
-    ghosts=model=feet=hands=null;
+    ghosts=model=feet=knees=hands=null;
     root.visible=false;
     time=speed=0;
   }
@@ -194,6 +195,7 @@ function slot(scene) {
       reset();
       model=m;
       feet=['footl','footr'].map(n=>m.mesh.getObjectByName(n));
+      knees=['leg_stretchl','leg_stretchr'].map(n=>m.mesh.getObjectByName(n));
       hands=['handl','handr'].map(n=>m.mesh.getObjectByName(n));
       lastX=m.root.position.x;
     }
@@ -221,36 +223,39 @@ function slot(scene) {
     const face=f.facing;
     const dir=active ? (type==='rebound'&&t<.22?-face:face) : Math.sign(speed);
     if(onGround)for(let j=0;j<2;j++){
-      feet[j].getWorldPosition(p);
-      if(p.y-origin.y>.25)continue;
+      knees[j].getWorldPosition(p);
+      const kneeling=p.y-origin.y<.19;
+      if(!kneeling)feet[j].getWorldPosition(p);
+      if(p.y-origin.y>.21)continue;
       const x=p.x+.055*dir,y=origin.y+.03,z=p.z;
-      const c=j?cyan:pink;
-      const dist=dir*power*(.86+.64*active+.55*special);
+      const c=special ? (j?cyan:pink) : (j?silver:ash);
+      const dist=dir*power*(kneeling ? .77 : .46+.78*special);
+      const intensity=power*(special ? 1 : kneeling ? .61 : .32);
       // The centre streak and broader reflection lie across the floor plane.
-      line(x,y,z,-dist,0,.026,c,.53*power,c,0,.13);
-      line(x,y+.003,z,-dist*.84,0,.009,white,power,c,0,.045);
-      line(x,y+.006,z+.11,-dist,0,.005,c,power,c,.06,.012);
+      line(x,y,z,-dist,0,.018,c,.48*intensity,c,0,.08);
+      line(x,y+.003,z,-dist*.84,0,.009,white,intensity,c,0,.045);
+      line(x,y+.006,z+.11,-dist,0,.005,c,intensity,c,.06,.012);
       for(let i=0;i<9;i++){
         const a=(time*2.9+i*.618+j*.3)%1;
         const h=(.07+.24*(i%3))*a*(1-a);
         const X=x-a*dist,Y=y+h*power,Z=z+.06+.12*Math.sin(i);
-        if(i%3===0)star(X,Y,Z,.052*power,c,1-a);
-        else line(X,Y,Z,-dir*.105*power,-.02,.007,c,power*(1-a),white,0);
+        if(i%3===0)star(X,Y,Z,.049*power,c,intensity*(1-a));
+        else line(X,Y,Z,-dir*.105*power,-.02,.007,c,intensity*(1-a),white,0);
       }
     }
     if(active && !special){
       const shove=type==='shove';
       const strike=shove ? .18 : type==='slide' ? .24 : .43;
       const pulse=envelope(t,strike-.115,strike,strike+.09,strike+.24);
-      for(const node of shove?hands:feet){
+      for(const node of shove?hands:type==='slide'?knees:feet){
         node.getWorldPosition(p);
-        if(!shove && (p.x-origin.x)*face<.12) continue;
+        if(type==='rebound' && (p.x-origin.x)*face<.12) continue;
         const x=p.x+face*(shove ? .075 : .16),y=p.y,z=p.z+(shove ? .18 : .34);
         for(let j=0;j<3;j++){
-          const c=j===1?pink:cyan;
+          const c=j===1?white:silver;
           line(x,y+(j-1)*.056,z,-face*(.47+.12*j)*pulse,shove ? .03 : -.06,.014,c,pulse,c,0);
         }
-        star(x,y,z,.16*pulse,cyan,pulse);
+        star(x,y,z,.16*pulse,silver,pulse);
       }
     }
     if(special){

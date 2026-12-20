@@ -4,9 +4,9 @@ import { clone } from './vendor/utils/SkeletonUtils.js';
 import {addRiderHead} from './rider-head.js';
 import {addRiderOutfit} from './rider-outfit.js';
 import {mountRider,RIDE_INTRO} from './rider-motion.js?v=slider1';
-import {addSliderHead} from './slider-head.js';
-import {addSliderOutfit} from './slider-outfit.js';
-import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js';
+import {addSliderHead} from './slider-head.js?v=glide3';
+import {addSliderOutfit} from './slider-outfit.js?v=glide3';
+import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js?v=glide3';
 
 // Keep visual body size, movement and hit distances in the same world scale.
 export const FIGHTER_HEIGHT = 1.8;
@@ -253,8 +253,9 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     mesh.scale.setScalar(scale);
     mesh.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
     pivot.rotation.y = Math.PI / 2;
-    const accessories = id === 'rider' ? [addRiderHead(mesh), addRiderOutfit(mesh)] :
-      id === 'slider' ? [addSliderHead(mesh), addSliderOutfit(mesh)] : [];
+    const accessories = id === 'rider' ? [addRiderHead(mesh), addRiderOutfit(mesh)] : [];
+    const coat = id === 'slider' ? addSliderOutfit(mesh) : null;
+    const hair = id === 'slider' ? addSliderHead(mesh) : null;
 
     const marker = new THREE.Mesh(
       new THREE.RingGeometry(.36, .377, 64),
@@ -288,7 +289,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       root.add(shade);
     }
     const rider = id === 'rider' ? mountRider(root,pivot,mesh,soles,FIGHTER_WORLD_UNITS) : null;
-    const slider = id === 'slider' ? createSliderMotion(root,mesh) : null;
+    const slider = id === 'slider' ? createSliderMotion(root,mesh,soles) : null;
     const spit = id === 'bomzh' ? makeSpitPose(root,mesh) : null;
     const contact = new THREE.Vector3();
     function groundFeet(allowLift) {
@@ -448,6 +449,8 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       }
       rider?.update(f,dt,floor,name,fresh,introTime);
       slider?.update(f,dt,name,fresh,introTime);
+      coat?.update(f,dt,introTime);
+      hair?.update(f,dt,introTime);
       if (f.attack?.type==='super' && f.hp>0) spit?.update(f.attack.time);
       lastX = f.x;
       lastFighter = f;
@@ -457,6 +460,8 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
 
     function dispose() {
       rider?.dispose();
+      hair?.dispose();
+      coat?.dispose();
       for (const release of accessories) release();
       mixer.stopAllAction();
       mixer.uncacheRoot(mesh);

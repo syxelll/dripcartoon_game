@@ -73,11 +73,21 @@ test('Mirrored Sliders glide without walking and use the correct rig at each con
     const step=(dt=1/60)=>model.update(f,dt,528);
     const bone=name=>model.mesh.getObjectByName(name);
     const pos=name=>bone(name).getWorldPosition(new Vector3());
-    assert.ok(bone('SliderHead') && bone('SliderChainsAndLaces'));
-    const headgear=bone('SliderHead');
-    for(let i=0;i<32;i++) model.update(f,1/60,528,i/60);
-    const ear=headgear.localToWorld(new Vector3(-125,816,-39));
-    assert.ok(ear.distanceTo(pos('handr'))<.16);
+    assert.ok(bone('SliderHead') && bone('SliderBeltAndBoots') && bone('SliderCoatTails'));
+    assert.equal(bone('hairchel').visible,false);
+    const checkSlide=()=>{
+      for(const side of ['r','l']) {
+        const knee=pos('leg_stretch'+side);
+        assert.ok(knee.y>.05 && knee.y<.23);
+      }
+      assert.ok(pos('headx').y>.6 && pos('headx').y<1.05);
+      assert.ok(pos('handr').y<.28);
+      assert.ok(sign*(pos('handl').x-pos('handr').x)>.35);
+    };
+    for(let i=0;i<=90;i++) model.update(f,1/60,528,i/60);
+    checkSlide();
+    for(let i=91;i<=Math.ceil(model.introDuration*60);i++) model.update(f,1/60,528,i/60);
+    assert.ok(pos('headx').y>1.2);
     f.moving=true;
     f.speed=sign*320;
     for(let i=0;i<12;i++){
@@ -91,7 +101,7 @@ test('Mirrored Sliders glide without walking and use the correct rig at each con
     assert.ok(hand.distanceTo(pos('handl'))<1e-5);
     f.moving=false;
     for (const [type,clip,time] of [
-      ['shove','Idle_Fight',.2], ['slide','SitDown_Kick',.3], ['rebound','Front_Kick',.47],
+      ['shove','Idle_Fight',.2], ['slide','Idle_Fight',.3], ['rebound','Front_Kick',.47],
       ['super','SitDown_Kick',.33], ['super','Cross',.6], ['super','Uppercut',.89]
     ]) {
       if(f.attack?.type!==type) {
@@ -102,6 +112,7 @@ test('Mirrored Sliders glide without walking and use the correct rig at each con
       for(let i=0;i<5;i++)step();
       assert.equal(model.activeClip,clip);
       assert.ok(Number.isFinite(pos('headx').y));
+      if(type==='slide') checkSlide();
       if(type==='shove') for(const side of ['l','r']) {
         assert.ok(sign*(pos('hand'+side).x-pos('arm_twist'+side).x)>.35);
       }

@@ -1,11 +1,11 @@
 import * as THREE from './vendor/three.module.js';
 import {createCombatEffects} from './combat-effects.js?v=rider1';
 import {createSuperEffects} from './super-effects.js?v=slider1';
-import {createSliderEffects} from './slider-effects.js';
+import {createSliderEffects} from './slider-effects.js?v=glide3';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
 import {loadSchoolToilet} from './school-toilet.js?v=toilet2';
-import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=slider1';
+import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=glide3';
 
 const STAGE_X = 13;
 const STAGE_Z = .3;
@@ -156,22 +156,37 @@ export function createArena(canvas,initialCharacters) {
 
   const rideView = new THREE.PerspectiveCamera(42,1,.04,160);
   function followEntrance(model,t) {
-    // Reveal the headphones or the wheel before pulling back to the full silhouette.
-    const slider = model.id==='slider';
-    const reveal = reducedMotion.matches ? 1 : THREE.MathUtils.smoothstep(t,slider ? .49 : .12,1.52);
+    const {smoothstep} = THREE.MathUtils;
     const scale = model.root.scale.y;
     const sign = Math.sign(model.root.scale.x);
-    const yaw = slider ? .64-.46*reveal : 1.02 - .8*reveal;
-    const distance = (1.42+2.01*reveal)*scale*Math.max(1,.69/camera.aspect);
     model.root.getWorldPosition(target);
-    target.y += (slider ? 1.43-.48*reveal : .44+.51*reveal)*scale;
-    target.x += .09*sign;
+    let yaw, distance, height, roll;
+    if (model.id==='slider') {
+      // Follow the drop and recovery in the same shot. Keep both boots and
+      // the trailing hand in frame while the camera arcs around the slide.
+      const arc = reducedMotion.matches ? 1 : smoothstep(t,.12,2.4);
+      const low = reducedMotion.matches ? 0 : smoothstep(t,.68,1.13)*(1-smoothstep(t,1.71,2.27));
+      yaw = 1.04-.78*arc;
+      distance = (3.18-.98*low)*scale*Math.max(1,.91/camera.aspect);
+      target.y += (.95-.36*low)*scale;
+      target.x += (.13*(1-arc)-.18*low)*sign*scale;
+      height = .17+.21*low;
+      roll = .038*sign*low;
+    } else {
+      const reveal = reducedMotion.matches ? 1 : smoothstep(t,.12,1.52);
+      yaw = 1.02-.8*reveal;
+      distance = (1.42+2.01*reveal)*scale*Math.max(1,.69/camera.aspect);
+      target.y += (.44+.51*reveal)*scale;
+      target.x += .09*sign;
+      height = .08-.12*reveal;
+      roll = .09*sign*(1-reveal);
+    }
     rideView.position.set(target.x+sign*Math.sin(yaw)*distance,
-      target.y+.08-.12*reveal,target.z+Math.cos(yaw)*distance);
+      target.y+height,target.z+Math.cos(yaw)*distance);
     rideView.aspect = camera.aspect;
     rideView.updateProjectionMatrix();
     rideView.lookAt(target);
-    rideView.rotateZ(.09*sign*(1-reveal));
+    rideView.rotateZ(roll);
     return rideView;
   }
 

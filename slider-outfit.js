@@ -1,77 +1,96 @@
 import * as T from './vendor/three.module.js';
+import {RoundedBoxGeometry} from './vendor/geometries/RoundedBoxGeometry.js';
 
-// Lay the print out on the fabric in bind space. The graphics follow the
-// skinned folds, including when a sleeve is bent over the chest.
-const patterns = {
-  hoodie: `
-    float arm = x + (y-600.)*.63;
-    float t = y - .58*x;
-    bool sleeve = arm>111. && x>67.;
-    vec3 fabric = ink;
-    if (sleeve) {
-      if (t<536. && t>404.) {
-        fabric = mod(t-404.,37.)<17. ? white : ink;
-        if(t>517.) fabric = p.x<0. ? pink : ice;
-      }
-      if(t<404.) fabric = ink*.48;
-      if(t>394. && t<399.) fabric=pink;
+const {sin,cos,PI} = Math;
+const {smoothstep,damp,clamp} = T.MathUtils;
+
+// The sources are shared with Orange. Tailor a private copy in bind space
+// and let the original skin weights and fabric folds move with the body.
+function fit(part,type) {
+  const pos = part.geometry.attributes.position;
+  for (let i=0; i<pos.count; i++) {
+    const x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i), side=Math.sign(x);
+    if (type==='hoodie') {
+      const body = 1-smoothstep(Math.abs(x)+.58*(y-.6),.083,.104);
+      const waist = body*(1-smoothstep(y,.547,.644));
+      const hood = smoothstep(y,.667,.728);
+      const cuff=.32*(1-body)*(1-smoothstep(y,.56,.637));
+      const arm=side*(.17-.53*(y-.5));
+      pos.setXYZ(i,x*(1-.15*waist)+cuff*(arm-x),y,
+        z-(z+.046)*(.145*waist+.34*hood)-cuff*(z+.056));
+    } else if (type==='shtani') {
+      const narrow = .26*(1-smoothstep(y,.27,.508));
+      const centre = side*(.066+.043*(.32-y));
+      pos.setXYZ(i,x+(centre-x)*narrow,y,z-(z+.045)*narrow);
     } else {
-      if (y<546. || y>685.) fabric=ink*.6;
-      if (y>706. && y<712.) fabric=violet;
-      if (p.z> -13. || p.z< -84.) {
-        // Two slashes for each eye and a serrated, curved grin.
-        vec2 q=vec2(p.x,y-611.);
-        q=mat2(.99,-.14,.14,.99)*q;
-        q.x=abs(q.x);
-        float r=length(q*vec2(.91,1.05));
-        if (r<54.) fabric = pink;
-        if (r<48.) fabric = white;
-        vec2 eye=abs(q-vec2(21.,13.));
-        if(max(eye.x,eye.y)<12. && abs(eye.x-eye.y)<5.4) fabric=ink*.2;
-        float grin=q.y-.011*q.x*q.x;
-        if(q.x<38. && grin< -9. && grin> -34.+.013*q.x*q.x) {
-          float fang=abs(mod(q.x,13.)-6.5);
-          fabric = grin< -9.-fang*1.65 ? ink*.12 : white;
+      const centre = side*(.086+.22*z);
+      pos.setX(i,centre+.86*(x-centre));
+    }
+  }
+}
+
+const cloth = {
+  hoodie: `
+    float arm=x+.63*(y-600.);
+    float sleeve=y-.58*x;
+    vec3 fabric=coat;
+    if(arm>104. && x>69.) {
+      if(sleeve>585.) {
+        fabric=leather;
+        if(mod(sleeve,10.)<2.) fabric*=.42;
+      }
+      if(sleeve<437.) fabric=leather*.62;
+      if(abs(sleeve-432.)<2. || abs(sleeve-407.)<2.) fabric=steel*.19;
+    } else {
+      // Standing collar, stitched placket, two rows of silver snaps.
+      if (y>684.-.05*x) fabric=leather*.68;
+      if (p.z>-22.) {
+        if(x<2.3) fabric=mod(y,5.)<2.5 ? steel*.5 : leather*.3;
+        if(abs(x-6.)<.95) fabric=leather;
+        if(y>577. && y<682.) {
+          float lapel=(y-585.)*.47;
+          if(x<lapel && x>lapel*.47) fabric=leather;
+          if(abs(x-lapel)<1.4) fabric*=2.2;
+          vec2 q=vec2(x-31.-.08*(y-586.),mod(y-580.,32.)-16.);
+          if(length(q)<5.) fabric=leather*.24;
+          if(length(q)<3.8) fabric=steel*(.64+.07*q.y);
         }
       }
     }
-    diffuseColor.rgb=fabric*clamp(.24+1.6*diffuseColor.r,.3,1.15);
+    diffuseColor.rgb=fabric*clamp(.3+1.44*diffuseColor.r,.4,1.22);
   `,
   shoes: `
-    float side=abs(x-86.-.22*p.z);
     float h=y-.085*p.z;
-    vec3 leather=ink*.48;
-    if (h>95. && h<120. || p.z>124. || p.z< -82.) leather=white;
-    if (side>55. && abs(h-77.-p.z*.27)<6.) leather=pink;
-    if (y<54.) leather=ink;
-    if (y<48.) leather=white;
-    if (y<39.) leather=ink*.26;
-    if (y<13. || (y<16. && mod(p.z+y*.19,36.)<4.)) leather=ink*.6;
-    diffuseColor.rgb=leather*clamp(.28+1.52*diffuseColor.r,.2,1.24);
+    float offset=abs(x-86.-.22*p.z);
+    vec3 boot=leather*.76;
+    if(h>78. && h<84. || p.z>144. || p.z< -87.) boot=coat*.64;
+    if(p.z>135. && p.z<139.) boot=steel*.095;
+    if(y<54.) boot=vec3(.005,.005,.008);
+    if(abs(y-47.)<2.5) boot=steel*.19;
+    if(y<25.) {
+      bool lug=mod(p.z+offset*.25,31.)<22.;
+      boot=lug ? coat*.52 : vec3(.002);
+    }
+    diffuseColor.rgb=boot*clamp(.42+1.24*diffuseColor.r,.48,1.12);
   `,
   shtani: `
-    vec3 cloth=vec3(.039,.032,.069);
-    if(x>103. && abs(p.z+43.)<17.) cloth*=.58;
-    if(y<182.) cloth*=.42;
-    if(y>187. && y<192.) cloth=violet;
-    if(y>205. && y<270. && x>115.) {
-      vec2 patchUV=vec2(p.z+43.,y-238.);
-      patchUV.x-=.21*patchUV.y;
-      if(abs(patchUV.x)<27. && abs(patchUV.y)<25.) {
-        cloth=abs(abs(patchUV.x)-abs(patchUV.y))<6. ? (p.x<0. ? pink : ice) : ink*.24;
-      }
+    vec3 pants=coat*.81;
+    if(y<221.) pants=leather*.48;
+    if(y>200. && y<224.) pants=leather;
+    if(abs(y-222.)<2.) pants=steel*.12;
+    if(abs(p.z+45.)<2. && x>94.) pants*=.42;
+    if(p.z> -15. && y>292. && y<369.) {
+      pants=leather*.74;
+      if(abs(y-300.)<2. || abs(y-361.)<2.) pants*=.28;
     }
-    diffuseColor.rgb=cloth*clamp(.35+sqrt(max(diffuseColor.r,0.))*6.,.25,1.28);
+    diffuseColor.rgb=pants*clamp(.3+sqrt(max(diffuseColor.r,0.))*6.,.36,1.2);
   `,
   chel: `
-    diffuseColor.rgb=diffuseColor.rgb*vec3(1.13,1.29,1.47)+vec3(.025,.025,.038);
-    if (x<121. && y<550.) diffuseColor.rgb=ink;
-    float wrist=y-.62*(x-170.);
-    if (x>133. && wrist<478. && wrist>391.+1.8*max(0.,p.z) && p.z<16.) {
-      vec3 glove=wrist>454. ? ink*.38 : ink;
-      if(abs(wrist-467.)<4.) glove=pink;
-      if(abs(wrist-453.)<2.) glove=white;
-      diffuseColor.rgb=glove*(.52+.95*diffuseColor.r);
+    if(y<740.) {
+      float wrist=y-.62*(x-170.);
+      vec3 glove=leather*.54;
+      if(x>132. && abs(wrist-472.)<3.) glove=steel*.24;
+      diffuseColor.rgb=glove*(.5+.81*diffuseColor.r);
     }
   `
 };
@@ -91,34 +110,23 @@ function customize(part) {
         {
           vec3 p=clothPoint;
           float x=abs(p.x), y=p.y;
-          vec3 ink=vec3(.019,.013,.036);
-          vec3 violet=vec3(.133,.047,.237);
-          vec3 white=vec3(.88,.855,.96);
-          vec3 pink=vec3(1.,.017,.278);
-          vec3 ice=vec3(.009,.84,1.);
-          ${patterns[type]}
+          vec3 coat=vec3(.018,.019,.028);
+          vec3 leather=vec3(.034,.033,.045);
+          vec3 steel=vec3(.46,.49,.54);
+          ${cloth[type]}
         }`);
-    if(type==='shoes') shader.fragmentShader=shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',`
-      #include <emissivemap_fragment>
-      if(clothPoint.y>15. && clothPoint.y<35.) totalEmissiveRadiance+=vec3(.001,.52,1.18);
-      `);
-  };
-  if(type==='hoodie' || type==='shtani') {
-    // Adjust silhouette on a private copy without changing Orange's geometry.
-    part.geometry=shape.clone();
-    const pos=part.geometry.attributes.position;
-    for(let i=0;i<pos.count;i++) {
-      const x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i);
-      if(type==='hoodie') {
-        const lower=1-T.MathUtils.smoothstep(y,.575,.694);
-        const torso=1-T.MathUtils.smoothstep(Math.abs(x)+(y-.6)*.63,.092,.121);
-        pos.setXYZ(i,x*(1+.11*lower*torso),y-.027*lower*torso,z+(z+.045)*.11*lower);
-      } else {
-        const baggy=1-T.MathUtils.smoothstep(y,.31,.48);
-        pos.setXYZ(i,x*(1+.065*baggy),y,z+(z+.04)*.085*baggy);
+    // Tame the saturated edge light on the black fabrics. The head keeps
+    // the game's original rim and the face material's own shading.
+    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+      if(clothPoint.y<740.) {
+        float value=dot(outgoingLight,vec3(.24,.64,.12));
+        outgoingLight=.71*mix(outgoingLight,vec3(value),.56);
       }
-    }
+      #include <opaque_fragment>`);
+  };
+  if(type!=='chel') {
+    part.geometry=shape.clone();
+    fit(part,type);
   }
   part.material=fabric;
   return ()=>{
@@ -128,69 +136,191 @@ function customize(part) {
   };
 }
 
-// A single skinned draw for the steel wallet chains and shoe laces.
-function addAccessories(jacket) {
-  const bone=new Map(jacket.skeleton.bones.map((b,i)=>[b.name,i]));
+// Belt, eyelets, buckle and boot hardware share one draw call. The belt
+// uses the same pelvis and spine blend as the waist of the original jacket.
+function tailoring(jacket) {
+  const bones=new Map(jacket.skeleton.bones.map((b,i)=>[b.name,i]));
   const positions=[], colors=[], normals=[], joints=[], weights=[], faces=[];
-  function append(geom,tint,main,second=main,mix=0) {
+  function append(geom,tint,bone) {
     const {position,normal}=geom.attributes;
     const c=new T.Color(tint), offset=positions.length/3;
     for(let i=0;i<position.count;i++) {
       positions.push(position.getX(i)*.001,position.getY(i)*.001,position.getZ(i)*.001);
       normals.push(normal.getX(i),normal.getY(i),normal.getZ(i));
       colors.push(c.r,c.g,c.b);
-      joints.push(bone.get(main),bone.get(second),0,0);
-      weights.push(1-mix,mix,0,0);
+      if(bone) {
+        joints.push(bones.get(bone),0,0,0);
+        weights.push(1,0,0,0);
+      } else {
+        joints.push(bones.get('rootx'),bones.get('spine_01x'),bones.get('spine_02x'),0);
+        weights.push(.73,.18,.09,0);
+      }
     }
-    for(let i=0;i<(geom.index?.count??position.count);i++)faces.push(offset+(geom.index?geom.index.getX(i):i));
+    for(let i=0;i<(geom.index?.count??position.count);i++) faces.push(offset+(geom.index?geom.index.getX(i):i));
     geom.dispose();
   }
-  for(const sign of [-1,1]) {
-    const foot=sign<0?'footr':'footl';
-    const thigh=sign<0?'thigh_stretchr':'thigh_stretchl';
-    const accent=sign<0?'#ff3e9a':'#46edff';
-    for (const [j,z] of [47,67,87,107].entries()) {
-      const y=150-j*12;
-      const frame=new T.Matrix4().makeRotationFromEuler(new T.Euler(.52,sign*.205,0,'YXZ'));
-      frame.setPosition(sign*(86+z*.22),y,z);
-      append(new T.BoxGeometry(86,19,25).translate(0,-12,0).applyMatrix4(frame),'#1c152d',foot);
-      append(new T.CapsuleGeometry(5,70,2,6).rotateZ(Math.PI/2).rotateY(j%2 ? .15 : -.15).applyMatrix4(frame),j===0?accent:'#faf6ff',foot);
+  const metal=0xb6b7c3, gunmetal=0x585964;
+  append(new T.CylinderGeometry(1,1.04,60,44,1,true).scale(85,1,78).translate(0,550,-46),0x1c1a23);
+  for(const row of [-1,0,1]) {
+    const radius=1.033-row*.015;
+    append(new T.CylinderGeometry(radius,radius,16,44,1,true).scale(85,1,78).translate(0,550+row*19,-46),0x38343d);
+    for(let i=-10;i<=10;i++) {
+      if(Math.abs(i)<2)continue;
+      const a=i*.195;
+      const ring=new T.TorusGeometry(4.2,1.55,5,10).rotateY(a)
+        .translate(86*radius*sin(a),550+row*19,79*radius*cos(a)-46);
+      append(ring,metal);
     }
-    for(const depth of (sign<0?[99,68]:[76])) {
-      const chain=new T.CatmullRomCurve3([
-        [67,510,5],[89,468,8],[108,503-depth,0],[119,488-depth,-43],
-        [108,506-depth,-89],[88,464,-101],[65,510,-97]
-      ].map(([x,y,z])=>new T.Vector3(sign*x,y,z)));
-      const count=Math.ceil(chain.getLength()/12);
-      for(let j=0;j<=count;j++) {
-        const t=j/count;
-        const axis=chain.getTangentAt(t);
-        const q=new T.Quaternion().setFromUnitVectors(new T.Vector3(1,0,0),axis);
-        const g=new T.TorusGeometry(5.8,2.1,5,9).scale(1.55,1,1);
-        g.rotateX(j%2 ? .22 : 1.26).applyQuaternion(q).translate(...chain.getPointAt(t));
-        append(g,j%2?'#e7e7fc':'#c3c4d8','rootx',thigh,.79*Math.sin(Math.PI*t));
+  }
+  append(new T.BoxGeometry(39,48,10).translate(0,549,33),0x11121a);
+  append(new T.TorusGeometry(17,3.9,6,22).scale(1,1.09,1).translate(0,550,40),metal);
+  append(new T.BoxGeometry(24,4,5).translate(-6,550,43),metal);
+  append(new T.TorusGeometry(10,2.7,5,16).translate(0,523,37),gunmetal);
+  append(new T.CylinderGeometry(.73,1,49,26,1,true).scale(42,1,43).translate(0,727,-42),0x21212a,'spine_03x');
+  append(new T.CylinderGeometry(1,1,3,26,1,true).scale(31,1,32).translate(0,751,-42),0x42434a,'spine_03x');
+  for(const sign of [-1,1]){
+    const shoulder=sign<0?'shoulderr':'shoulderl';
+    const pad=new T.SphereGeometry(1,14,8).scale(35,13,33).rotateZ(-sign*.42);
+    append(pad.translate(sign*68,677,-49),0x26262e,shoulder);
+    for(let j=0;j<3;j++) {
+      const band=new T.TorusGeometry(1,.069,4,14).scale(31,12,12).rotateY(PI/2).rotateZ(-.42*sign);
+      append(band.translate(sign*(66+7*j),678-3*j,-49),0x40404d,shoulder);
+    }
+    const snap=new T.SphereGeometry(4.8,9,6).translate(sign*67,679,-17);
+    append(snap,metal,shoulder);
+    // Padded knees rotate with the shin so the curved front bears the
+    // weight of a slide when the trailing foot rolls onto its toe.
+    const shin=sign<0?'leg_stretchr':'leg_stretchl';
+    const knee=new T.Vector3().setFromMatrixPosition(
+      jacket.skeleton.boneInverses[bones.get(shin)].clone().invert()
+    ).multiplyScalar(1000);
+    const guard=new RoundedBoxGeometry(77,101,66,3,31);
+    append(guard.translate(knee.x,knee.y-7,knee.z+17),0x262632,shin);
+    for(let row=-1;row<=1;row++){
+      const rib=new RoundedBoxGeometry(48,12,12,1,6);
+      append(rib.translate(knee.x,knee.y-7+row*15,knee.z+48),0x383842,shin);
+    }
+    for(const offset of [-1,1]){
+      const rivet=new T.SphereGeometry(3.9,7,6);
+      append(rivet.translate(knee.x+sign*33,knee.y-7+offset*21,knee.z+34),gunmetal,shin);
+    }
+    const foot=sign<0?'footr':'footl';
+    for(let j=0;j<5;j++){
+      const z=40+j*17;
+      const frame=new T.Matrix4().makeRotationFromEuler(new T.Euler(.52,sign*.205,0,'YXZ'));
+      frame.setPosition(sign*(86+z*.22),155-j*10,z);
+      append(new T.BoxGeometry(72,16,21).translate(0,-12,0).applyMatrix4(frame),0x13131a,foot);
+      for(const s of [-1,1]) {
+        append(new T.TorusGeometry(4.1,1.6,5,10).rotateX(-PI/2).translate(s*31,0,0).applyMatrix4(frame),gunmetal,foot);
+        const lace=new T.CapsuleGeometry(2.9,63,2,6).rotateZ(PI/2).rotateY(s*.23).translate(0,2,0);
+        append(lace.applyMatrix4(frame),s<0?0x363540:0x22222b,foot);
       }
     }
   }
   const geo=new T.BufferGeometry();
-  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));
-  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-  geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
+  for(const [name,data,stride] of [['position',positions,3],['color',colors,3],['normal',normals,3],['skinWeight',weights,4]]) {
+    geo.setAttribute(name,new T.Float32BufferAttribute(data,stride));
+  }
   geo.setAttribute('skinIndex',new T.Uint16BufferAttribute(joints,4));
-  geo.setAttribute('skinWeight',new T.Float32BufferAttribute(weights,4));
   geo.setIndex(faces);
-  const material=new T.MeshStandardMaterial({vertexColors:true,metalness:.18,roughness:.36});
+  const material=new T.MeshStandardMaterial({vertexColors:true,metalness:.32,roughness:.39,side:T.DoubleSide});
   const gear=new T.SkinnedMesh(geo,material);
-  gear.name='SliderChainsAndLaces';
+  gear.name='SliderBeltAndBoots';
   gear.castShadow=gear.receiveShadow=true;
   gear.frustumCulled=false;
   gear.bind(jacket.skeleton,jacket.bindMatrix);
   jacket.add(gear);
-  return ()=>{gear.removeFromParent();geo.dispose();material.dispose();};
+  return gear;
+}
+// The two vents pivot on the skinned belt. Below the hips the hem hangs
+// under gravity, flares behind the glide, and skims the floor on kneeling.
+function coatTails(gear) {
+  const cols=24, rows=12, colors=[], faces=[], strips=[];
+  const geo=new T.BufferGeometry();
+  const pos=new T.BufferAttribute(new Float32Array(2*(cols+1)*(rows+1)*3),3);
+  pos.setUsage(T.DynamicDrawUsage);
+  for(const sign of [-1,1]) {
+    for(let i=0;i<=cols;i++) {
+      const u=i/cols;
+      const theta=.51+u*(PI-.51);
+      const start=sign*sin(theta);
+      const back=cos(theta);
+      const first=colors.length/3;
+      strips.push({first,sign,u,theta,start,back,anchor:new T.Vector3()});
+      for(let j=0;j<=rows;j++) {
+        const k=colors.length/3;
+        const edge=j===rows || i===0 || i===cols;
+        const c=new T.Color(edge ? 0x3d3d48 : i%6===1 ? 0x1c1c26 : 0x242430);
+        colors.push(c.r,c.g,c.b);
+        if(i && j) {
+          const prev=k-rows-1;
+          if(sign>0) faces.push(prev-1,k-1,k,prev-1,k,prev);
+          else faces.push(prev-1,k,k-1,prev-1,prev,k);
+        }
+      }
+    }
+  }
+  geo.setAttribute('position',pos);
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  geo.setIndex(faces);
+  const tails=new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.77}));
+  tails.name='SliderCoatTails';
+  tails.castShadow=tails.receiveShadow=true;
+  tails.frustumCulled=false;
+  gear.parent.add(tails);
+  let time=0,lift=0;
+  const centre=new T.Vector3(), across=new T.Vector3(), forward=new T.Vector3();
+  function update(f,dt,intro) {
+    // All belt vertices use the same weights, so three samples define its frame.
+    gear.parent.updateWorldMatrix(true,false);
+    gear.updateMatrixWorld(true);
+    gear.applyBoneTransform(0,centre.set(0,.532,-.046));
+    gear.applyBoneTransform(0,across.set(.087,.532,-.046)).sub(centre);
+    gear.applyBoneTransform(0,forward.set(0,.532,.034)).sub(centre);
+    const matrix=gear.matrixWorld.elements;
+    const floor=(.022-matrix[13])/matrix[5];
+    const squat=1-smoothstep(centre.y-floor,.22,.435);
+    const glide=clamp((f.speed||0)*f.facing/330,-1,1);
+    const wave=intro!=null ? 1-smoothstep(intro,1.03,1.96) :
+      f.attack?.type==='slide' ? 1-smoothstep(f.attack.time,.29,.63) : Math.abs(glide);
+    lift=damp(lift,wave,11,dt);
+    time+=dt;
+    for(const {first,sign,u,theta,start,back,anchor} of strips) {
+      anchor.copy(centre).addScaledVector(across,start).addScaledVector(forward,back);
+      const length=.236+.094*sin(u*PI*.68);
+      const drop=Math.max(.01,Math.min(length*(1-.44*lift),anchor.y-floor-.008));
+      const bend=Math.sqrt(Math.max(0,length*length-drop*drop));
+      for(let j=0;j<=rows;j++) {
+        const v=j/rows;
+        const angle=theta+v*((1-u)*(.61+.43*squat)-u*.075);
+        const fold=sin(8*PI*u+.55*sin(4*time+sign))*(.011+.009*v);
+        const sway=sin(8*time+u*4-v*7+sign)*lift;
+        const flare=1+v*(.82+1.04*squat+fold*13)+.2*sin(PI*v);
+        const x=centre.x+(anchor.x-centre.x)*(1-v)+
+          v*(sign*across.x*sin(angle)*flare+forward.x*cos(angle)*flare+.016*sway);
+        const z=centre.z+(anchor.z-centre.z)*(1-v)+
+          v*(sign*across.z*sin(angle)*flare+forward.z*cos(angle)*flare)-bend*v*.76;
+        const y=Math.max(floor,anchor.y-drop*v+(sway*.026-.009*cos(5*theta))*v*v);
+        pos.setXYZ(first+j,x,y,z);
+      }
+    }
+    pos.needsUpdate=true;
+    geo.computeVertexNormals();
+  }
+  return {tails,update};
 }
 
 export function addSliderOutfit(mesh) {
   const cleanup=['hoodie','shtani','shoes1','shoes2','chel'].map(name=>customize(mesh.getObjectByName(name)));
-  cleanup.push(addAccessories(mesh.getObjectByName('hoodie')));
-  return ()=>cleanup.forEach(dispose=>dispose());
+  const gear=tailoring(mesh.getObjectByName('hoodie'));
+  const {tails,update}=coatTails(gear);
+  function dispose(){
+    for (const obj of [tails,gear]) {
+      obj.removeFromParent();
+      obj.geometry.dispose();
+      obj.material.dispose();
+    }
+    cleanup.forEach(release=>release());
+  }
+  return {dispose,update};
 }

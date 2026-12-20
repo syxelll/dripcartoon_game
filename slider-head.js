@@ -1,152 +1,214 @@
 import * as T from './vendor/three.module.js';
 
-// Sculpt in the bind pose, in millimetres. Each copy owns its two batches.
+const {smoothstep, damp, clamp} = T.MathUtils;
+
+// Work on the Slider instance only. Orange shares the source skeleton and
+// buffers, and the two may face each other in the same match.
+function styleFace(mesh) {
+  const skin = mesh.getObjectByName('chel');
+  const brows = mesh.getObjectByName('brovi');
+  const shape = skin.geometry, browShape = brows.geometry, browMaterial = brows.material;
+  skin.geometry = shape.clone();
+  const p = skin.geometry.attributes.position;
+  for (let i=0; i<p.count; i++) {
+    const x=p.getX(i), y=p.getY(i), z=p.getZ(i);
+    if (y<.755) continue;
+    const ear=smoothstep(Math.abs(x),.056,.083);
+    const jaw=1-smoothstep(y,.769,.816);
+    const nose=smoothstep(z,.043,.058)*smoothstep(y,.801,.816)*(1-smoothstep(y,.82,.84));
+    p.setXYZ(i,x*(1-.17*ear-.14*jaw),y+(.811-y)*.32*ear,z-.008*nose);
+  }
+  brows.geometry=browShape.clone();
+  const b=brows.geometry.attributes.position;
+  for(let i=0;i<b.count;i++) b.setY(i,.842+(b.getY(i)-.845)*.62);
+  brows.material=new T.MeshStandardMaterial({color:0x131019,roughness:.76});
+
+  // Paint follows the skinned face, including the jaw, in bind coordinates.
+  // The coat supplies a private skin material for each instance.
+  const mat=skin.material, before=mat.onBeforeCompile, cacheKey=mat.customProgramCacheKey;
+  mat.customProgramCacheKey=()=> 'slider-makeup';
+  mat.onBeforeCompile=(shader,renderer)=>{
+    before(shader,renderer);
+    shader.vertexShader='varying vec3 facePoint;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n facePoint=position*1000.;');
+    shader.fragmentShader='varying vec3 facePoint;\n'+shader.fragmentShader.replace(
+      '#include <color_fragment>',`
+      #include <color_fragment>
+      if(facePoint.y>727.){
+        float x=abs(facePoint.x), y=facePoint.y;
+        vec3 kohl=vec3(.006,.003,.009);
+        float porcelain=clamp(.29+.75*diffuseColor.r,.36,.88);
+        vec3 paint=vec3(1.,.975,1.04)*porcelain;
+        if(facePoint.z>2.) {
+          float eyeHeight=y-827.-.12*(x-32.);
+          float orbit=length(vec2((x-31.)/24.,eyeHeight/14.));
+          paint=mix(paint,vec3(.092,.064,.108),1.-smoothstep(.72,1.43,orbit));
+          paint=mix(paint,kohl,1.-smoothstep(.77,1.03,orbit));
+          float wing=abs(eyeHeight-.24*(x-41.)-2.);
+          if(x>36. && x<60.) paint=mix(paint,kohl,1.-smoothstep(.2,1.2,wing/(.3*(60.-x))));
+          float mouth=y-788.5-.006*x*x;
+          float lip=abs(mouth+.6*cos(.42*x));
+          float edge=4.5*(1.-smoothstep(6.,24.,x));
+          if(x<24.) paint=mix(paint,vec3(.021,.005,.018),1.-smoothstep(edge-.5,edge+.55,lip));
+        }
+        diffuseColor.rgb=mix(diffuseColor.rgb,paint,smoothstep(727.,741.,y));
+      }`);
+  };
+  return ()=>{
+    mat.onBeforeCompile=before;
+    mat.customProgramCacheKey=cacheKey;
+    skin.geometry.dispose(); skin.geometry=shape;
+    brows.geometry.dispose(); brows.geometry=browShape;
+    brows.material.dispose(); brows.material=browMaterial;
+  };
+}
+
+// Tapered, flattened locks. Each cross section has a broad highlight along
+// the part and a darker edge where it overlaps its neighbour.
+function buildHair() {
+  const positions=[], colors=[], indices=[];
+  const point=(x,y,z)=>new T.Vector3(x,y,z);
+  const black=0x11101a, raven=0x1c1b28, silk=0x232130;
+  const pearl=0xdfdad4, ash=0xa6a4af;
+  function lock(points,side,radius,thickness,hex,axis,tip=hex) {
+    const curve=new T.CatmullRomCurve3(points.map(([x,y,z])=>point(x*side,y,z)));
+    const steps=points.length*3, count=8;
+    const ref=point(axis[0]*side,axis[1],axis[2]);
+    const start=positions.length/3;
+    for(let i=0;i<=steps;i++){
+      const t=i/steps, c=curve.getPoint(t), tangent=curve.getTangent(t);
+      const up=tangent.clone().cross(ref).normalize();
+      const across=up.clone().cross(tangent).normalize();
+      const r=(.56+.44*smoothstep(t,0,.17))*(1-.98*smoothstep(t,.66,1));
+      const color=new T.Color(hex).lerp(new T.Color(tip),smoothstep(t,.45,.98));
+      for(let j=0;j<count;j++){
+        const a=2*Math.PI*j/count;
+        const v=c.clone().addScaledVector(across,Math.cos(a)*r*radius)
+          .addScaledVector(up,Math.sin(a)*r*thickness);
+        positions.push(v.x,v.y,v.z);
+        const shine=.55+.55*Math.abs(Math.sin(a));
+        colors.push(color.r*shine,color.g*shine,color.b*shine);
+        if(i===steps)continue;
+        const p=start+i*count+j, q=start+i*count+(j+1)%count;
+        indices.push(p,q,p+count,q,q+count,p+count);
+      }
+    }
+  }
+  // A continuous sheet from the central part to the temples keeps the
+  // hairline smooth when seen side-on in the fighting camera.
+  const rows=[
+    [[0,853,52],[24,863,48],[47,855,35],[62,835,19],[66,806,-3],[63,779,-32]],
+    [[0,882,50],[25,887,47],[50,872,34],[66,846,13],[74,809,-10],[71,771,-45]],
+    [[0,907,31],[27,908,30],[52,892,22],[68,863,4],[77,818,-18],[74,763,-66]],
+    [[0,921,-6],[27,922,-4],[52,911,-6],[70,882,-16],[82,826,-33],[73,752,-83]],
+    [[0,922,-42],[28,921,-42],[55,909,-41],[74,883,-46],[84,827,-60],[73,741,-103]],
+    [[0,904,-90],[27,906,-84],[54,891,-81],[72,859,-80],[81,811,-88],[70,721,-132]],
+    [[0,869,-119],[26,864,-117],[49,857,-111],[69,834,-110],[79,781,-119],[76,687,-148]],
+    [[0,790,-146],[23,785,-144],[46,776,-138],[64,757,-133],[74,737,-142],[74,663,-163]],
+    [[0,718,-173],[24,715,-173],[44,711,-170],[61,705,-168],[74,692,-168],[71,639,-179]],
+    [[0,647,-198],[15,632,-198],[44,662,-191],[51,628,-194],[80,655,-186],[82,621,-190]]
+  ].map(row=>new T.CatmullRomCurve3(row.map(p=>point(...p))));
+  for(const s of [-1,1]){
+    const start=positions.length/3, stacks=32, stripes=40;
+    for(let j=0;j<=stripes;j++){
+      const u=j/stripes;
+      const path=new T.CatmullRomCurve3(rows.map(row=>row.getPoint(u)));
+      const streak=.65+.33*Math.sin(2.67*j)+.09*Math.cos(1.21*j);
+      for(let i=0;i<=stacks;i++){
+        const t=i/stacks, v=path.getPoint(t);
+        const ridge=Math.cos(1.9*j+t*3.2)*.63;
+        v.x+=(ridge+.7)*u;v.y+=ridge*(1-u);v.z-=ridge*t;
+        positions.push(s*v.x,v.y,v.z);
+        const c=new T.Color(0x17151f).multiplyScalar(streak+.32);
+        if (!j) c.multiplyScalar(.33);
+        c.lerp(new T.Color(0x706d79),smoothstep(t,.73,1)*streak*.56);
+        colors.push(c.r,c.g,c.b);
+        if(i<stacks && j<stripes) {
+          const l=start+j*(stacks+1)+i, r=l+stacks+1;
+          if(s>0)indices.push(l,r,l+1,r,r+1,l+1);
+          else indices.push(l,l+1,r,r,l+1,r+1);
+        }
+      }
+    }
+
+    // Light underlayer shows beneath the dark hair when the ends swing out.
+    for(let i=0;i<5;i++) {
+      const x=11+12*i;
+      lock([[x,855,-67],[x,811,-97],[x+5,770,-126+5*i],
+        [x+10,721,-152+5*i],[x+24,664,-162+3*i],[x+16,607+8*i,-173+4*i]],
+        s,19,12,i%2?ash:pearl,[1,0,.07*i],pearl);
+    }
+    lock([[23,880,45],[56,859,29],[74,824,-5],[83,796,-39],[78,761,-96],[92,720,-151],[96,673,-176]],
+      s,7,5,black,[.4,1,.4],raven);
+    lock([[64,821,8],[70,806,-4],[72,788,-34],[71,755,-64],[65,734,-104],
+      [75,672,-139],[60,619,-157]],s,11,8,ash,[1,0,.4],pearl);
+    lock([[12,875,45],[42,895,32],[72,875,-1],[83,853,-51],[85,791,-105],[96,723,-153]],
+      s,2,1.5,silk,[1,.25,.4]);
+    lock([[57,841,19],[68,822,6],[73,801,-16],[76,779,-46],[80,760,-89],
+      [89,708,-119],[104,666,-123]],s,8,5,ash,[1,.2,.6],pearl);
+    lock([[10,869,48],[38,870,42],[65,840,18],[73,811,4],[70,773,-35]],
+      s,5,4,black,[.4,1,.1]);
+    lock([[36,899,39],[65,875,11],[82,855,-31],[78,824,-92],[95,802,-138]],
+      s,3.3,3,raven,[0,1,.2]);
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const hair=new T.Mesh(geo,new T.MeshStandardMaterial({
+    vertexColors:true,roughness:.56,metalness:.08,side:T.DoubleSide
+  }));
+  hair.castShadow=hair.receiveShadow=true;
+  hair.frustumCulled=false;
+  return hair;
+}
+
 export function addSliderHead(mesh) {
-  const head = mesh.getObjectByName('headx');
-  const {skeleton} = mesh.getObjectByName('chel');
-  const mount = new T.Group();
-  mount.name = 'SliderHead';
+  const head=mesh.getObjectByName('headx');
+  const {skeleton}=mesh.getObjectByName('chel');
+  const mount=new T.Group();
+  mount.name='SliderHead';
   mount.applyMatrix4(skeleton.boneInverses[skeleton.bones.indexOf(head)]);
   mount.scale.multiplyScalar(.001);
   head.add(mount);
-  const old = ['hair','hairchel'].map(n=>mesh.getObjectByName(n));
-  const visible = old.map(part=>part.visible);
-  for (const part of old) part.visible=false;
-
-  const {PI, sin, cos} = Math;
-  const vec = (x,y,z)=>new T.Vector3(x,y,z);
-  const ink=0x141121, black=0x090b15, blue=0x27253c, gloss=0x38334d;
-  const teal=0x007e95, cyan=0x11ebe9, pink=0xff2e86, steel=0x989ebd;
-  const matte = {xyz:[],rgb:[]}, bright = {xyz:[],rgb:[]};
-  function triangle(a,b,c,hex,batch=matte) {
-    const color=new T.Color(hex);
-    for(const v of [a,b,c]) {
-      batch.xyz.push(v.x,v.y,v.z);
-      batch.rgb.push(color.r,color.g,color.b);
+  const original=['hair','hairchel'].map(name=>mesh.getObjectByName(name));
+  const visibility=original.map(o=>o.visible);
+  original.forEach(o=>{o.visible=false;});
+  const restore=styleFace(mesh);
+  const hair=buildHair();
+  mount.add(hair);
+  const pos=hair.geometry.attributes.position;
+  const rest=pos.array.slice();
+  const normals=hair.geometry.attributes.normal;
+  const initialNormals=normals.array.slice();
+  let lift=0,clock=0;
+  function update(f,dt,intro) {
+    if (!dt) return;
+    const attack=f.attack;
+    const drift=intro!=null ? .32+.68*smoothstep(intro,.3,.96)*(1-smoothstep(intro,1.23,1.91))
+      : attack?.type==='slide' ? 1-smoothstep(attack.time,.31,.62)
+      : clamp((f.speed??0)*f.facing/320,-.26,.86);
+    lift=damp(lift,drift,9,dt);
+    clock+=dt;
+    const sway=Math.sin(clock*3.9)*5;
+    for(let i=0;i<rest.length;i+=3) {
+      const y=rest[i+1];
+      if(y>810)continue;
+      const t=smoothstep(y,585,810), a=(1-t)*(.05+lift*.94);
+      const sn=Math.sin(a), cs=Math.cos(a);
+      const dy=y-810, dz=rest[i+2]+95;
+      pos.setXYZ(i/3,rest[i]+(1-t)*sway,810+dy*cs-dz*sn,-95+dy*sn+dz*cs);
+      const ny=initialNormals[i+1],nz=initialNormals[i+2];
+      normals.setXYZ(i/3,initialNormals[i],ny*cs-nz*sn,ny*sn+nz*cs);
     }
+    pos.needsUpdate=normals.needsUpdate=true;
   }
-  function part(geometry,hex,batch=matte) {
-    const {index,attributes:{position}}=geometry;
-    const at=i=>vec().fromBufferAttribute(position,index?index.getX(i):i);
-    for(let i=0;i<(index?.count??position.count);i+=3)triangle(at(i),at(i+1),at(i+2),hex,batch);
-    geometry.dispose();
-  }
-  function cord(points,r,hex,batch=matte) {
-    const path=new T.CatmullRomCurve3(points.map(p=>vec(...p)));
-    part(new T.TubeGeometry(path,points.length*2,r,6),hex,batch);
-  }
-
-  // A convex centre ridge catches the rim light along each tapered, curled lock.
-  function lock(start,knot,end,width,depth,hex,normal=[0,0,1]) {
-    const curve = new T.QuadraticBezierCurve3(vec(...start),vec(...knot),vec(...end));
-    const across=curve.getTangent(.5).cross(vec(...normal)).normalize();
-    const out=across.clone().cross(curve.getTangent(.5)).normalize();
-    let prev, prevRadius;
-    for(const [t,r] of [[0,0],[.2,.83],[.4,1],[.6,.94],[.82,.55],[1,0]]) {
-      const row=[[1,0],[.2,1],[-1,0],[-.2,-.6]].map(([u,v])=>
-        curve.getPoint(t).addScaledVector(across,width*u*r).addScaledVector(out,depth*v*r));
-      if(prev)for(let i=0;i<4;i++){
-        const j=(i+1)%4;
-        const batch=hex===cyan&&i===0?bright:matte;
-        if(prevRadius)triangle(prev[i],prev[j],row[i],hex,batch);
-        if(r)triangle(row[i],prev[j],row[j],hex,batch);
-      }
-      prev=row;
-      prevRadius=r;
-    }
-  }
-  part(new T.SphereGeometry(1,20,14).scale(75,77,65).translate(0,862,-55),black);
-  part(new T.SphereGeometry(1,18,12).scale(75,66,69).translate(0,886,-12),ink);
-  // Shaggy nape, two-tiered back spikes, shorter locks on the exposed temple.
-  for(const s of [-1,1]) {
-    for(let i=0;i<5;i++){
-      const x=s*(10+i*13), z=-104+i*7;
-      lock([x,875,z+12],[x*1.35,810,z-31],[x*1.32,754+i*5,z-5],20,16,i===3?teal:i%2?ink:blue,[s,0,-1]);
-      lock([x*.68,918,z+42],[x,894,z-27],[x*1.22,855-i*6,z-46],20,13,i%2?blue:black,[s,0,-1]);
-    }
-    lock([s*14,920,-39],[s*84,945,-43],[s*95,875,-72],26,19,blue,[s,0,0]);
-    lock([s*8,928,-24],[s*88,932,-22],[s*85,857,-6],18,12,ink,[s,.4,0]);
-    lock([s*19,924,-27],[s*95,939,-17],[s*87,870,-15],8,6,teal,[s,.4,0]);
-    lock([s*29,923,-17],[s*76,896,8],[s*67,795,25],18,12,black,[s,0,.4]);
-    lock([s*30,908,7],[s*74,873,30],[s*56,787,17],15,11,ink,[s,0,.5]);
-    lock([s*51,894,14],[s*85,843,21],[s*58,798,20],7,7,cyan,[s,0,.5]);
-  }
-  // Strong diagonal fringe, keeping the near eye clear.
-  lock([-25,897,16],[-68,881,40],[-61,817,27],21,16,blue);
-  lock([-20,900,20],[-68,866,56],[-49,826,40],13,10,black);
-  lock([-42,903,22],[-13,882,73],[58,813,37],26,16,black);
-  lock([-39,901,33],[7,875,86],[23,793,51],20,13,ink);
-  lock([-32,903,23],[62,893,71],[50,784,29],23,13,blue);
-  lock([-36,910,27],[33,888,83],[40,794,51],19,11,black);
-  lock([-42,906,24],[28,882,88],[19,811,63],11,7,cyan);
-  lock([-33,885,44],[-17,858,78],[13,834,69],12,8,blue);
-  lock([-31,887,44],[-54,863,59],[-56,832,47],6,5,cyan);
-  lock([-41,907,31],[57,886,82],[57,824,40],5,4,teal);
-  lock([-55,891,10],[-35,973,-25],[43,959,-43],20,17,blue,[0,1,.4]);
-  lock([-45,891,-10],[-45,974,9],[26,967,-22],18,12,ink,[0,1,.4]);
-  lock([-56,895,31],[-30,964,17],[16,942,17],18,12,ink,[0,1,.4]);
-  lock([-39,911,41],[5,958,15],[61,922,18],19,14,black);
-  lock([-37,909,40],[1,938,46],[67,894,19],17,10,blue);
-  lock([-48,893,36],[7,936,53],[51,886,50],17,11,ink);
-  lock([-30,904,51],[14,927,59],[36,901,51],4,4,cyan);
-  // Winged liner, tiny cheek markings and a lip piercing.
-  cord([[-54,825,29],[-43,819,35],[-32,815,41],[-20,816,42]],1.65,black);
-  cord([[-53,820,30],[-43,819,35],[-31,817,40]],1.1,black);
-  cord([[-44,812,33],[-42,806,34]],1.5,black);
-  cord([[-39,811,36],[-36,807,37]],1.1,pink);
-  part(new T.TorusGeometry(3.1,.9,6,12).rotateY(PI/2).translate(-14,785,29),steel);
-
-  // The headband and each earcup are separate from the hair silhouette.
-  const band = Array.from({length:19},(_,i)=>{
-    const a=PI*i/18;
-    return [101*cos(a),825+135*sin(a),-43-14*sin(a)];
-  });
-  cord(band,10.5,ink);
-  cord(band.map(([x,y,z])=>[x,y,z+9]),2.2,steel);
-  cord(band.map(([x,y,z])=>[x*1.075,825+(y-825)*1.06,z]),3.2,gloss);
-  for(const s of [-1,1]) {
-    const disc=(x,r,d,c)=>part(new T.CylinderGeometry(r,r,d,24).rotateZ(PI/2).translate(s*x,816,-39),c);
-    const rim=(x,r,d,c,batch)=>part(new T.TorusGeometry(r,d,6,26).rotateY(PI/2).translate(s*x,816,-39),c,batch);
-    disc(91,44,21,black);
-    rim(88,39,9,ink);
-    disc(105,43,9,gloss);
-    disc(113,40,9,black);
-    rim(116,38,2.1,steel);
-    rim(118,34,2,cyan,bright);
-    disc(118,30,4,blue);
-    disc(121,27,3,ink);
-    const star=(i,r,x)=>{
-      const a=i*PI/5+.15;
-      const d=(i%2 ? .46 : 1)*r;
-      return vec(s*x,816+cos(a)*d,-39+sin(a)*d);
-    };
-    for(let i=0;i<10;i++){
-      triangle(vec(s*123,816,-39),star(i,26,123),star(i+1,26,123),pink,bright);
-      triangle(vec(s*124,816,-39),star(i,11,124),star(i+1,11,124),0xff8cc7,bright);
-    }
-    for(const a of [-.54,.54,PI-.54,PI+.54]){
-      part(new T.SphereGeometry(1.7,6,4).translate(s*119,816+31*cos(a),-39+31*sin(a)),steel);
-    }
-    part(new T.BoxGeometry(15,26,23).translate(s*104,861,-42),blue);
-    for(const h of [856,866]){
-      part(new T.BoxGeometry(3,3,19).translate(s*112,h,-42),steel);
-    }
-  }
-
-  function build(batch,material){
-    const geometry=new T.BufferGeometry();
-    geometry.setAttribute('position',new T.Float32BufferAttribute(batch.xyz,3));
-    geometry.setAttribute('color',new T.Float32BufferAttribute(batch.rgb,3));
-    geometry.computeVertexNormals();
-    const detail=new T.Mesh(geometry,material);
-    detail.castShadow=detail.receiveShadow=batch===matte;
-    mount.add(detail);
-  }
-  build(matte,new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.65}));
-  build(bright,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,toneMapped:false}));
-  return ()=>{
+  function dispose(){
+    restore();
     mount.removeFromParent();
-    for(const child of mount.children){child.geometry.dispose();child.material.dispose();}
-    old.forEach((part,i)=>{part.visible=visible[i];});
-  };
+    hair.geometry.dispose(); hair.material.dispose();
+    original.forEach((o,i)=>{o.visible=visibility[i];});
+  }
+  return {update,dispose};
 }
