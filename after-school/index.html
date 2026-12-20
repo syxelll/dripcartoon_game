@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>DRIPCARTOON • После звонка</title>
+<base href="../">
+<link rel="icon" href="assets/portraits/rookie.png">
+<link rel="stylesheet" href="after-school/demo.css">
+</head>
+<body data-phase="loading">
+<canvas id="arena"></canvas><div class="shade"></div><div id="flash"></div>
+<div id="loading"><strong>DRIP<span>CARTOON</span></strong><div id="status">Готовим арену…</div></div>
+<section id="menu">
+<header><div class="logo"><i><svg viewBox="0 0 32 32" fill="currentColor"><path d="M13 2H29L18 14H26L5 31L11 19H4Z"/></svg></i>DRIP<span>CARTOON</span></div><div class="meta">Школьный туалет <b>1 × 1</b></div></header>
+<h1>После <span>звонка</span></h1>
+<div id="choose">
+<div id="tips"><b>Выбери соперника</b><p id="tactic"></p></div>
+<div id="line"><div id="roster"></div><button class="go" id="start">Начать бой <svg viewBox="0 0 28 24" width="28" fill="none" stroke="currentColor" stroke-width="3.8"><path d="M1 12H24M14 2L24 12L14 22"/></svg></button></div>
+</div></section>
+<section id="fight">
+<div class="hud"><div class="life"><div>Ты <output id="aHP"></output></div><div class="track"><b id="barA"></b></div></div>
+<div id="time">60</div>
+<div class="life foe"><div><output id="bHP"></output><span id="rival"></span></div><div class="track"><b id="barB"></b></div></div></div>
+<div class="tools"><button id="hints" aria-pressed="true">Подсказки</button><div id="idea"></div><button id="pause" aria-label="Пауза"><svg viewBox="0 0 22 22" width="18" height="18" fill="currentColor"><path d="M4 3h5v16H4zM13 3h5v16h-5z"/></svg></button></div>
+<div class="keys"><span><kbd>W</kbd><kbd>S</kbd>Дистанция</span><span><kbd>A</kbd><kbd>D</kbd>Обход</span><span><kbd>J</kbd>Рука</span><span><kbd>K</kbd>Нога</span><span><kbd>L</kbd>Блок</span><span><kbd>E</kbd>Захват</span><span><kbd>Q</kbd>Уклон</span></div>
+<div id="touch">
+<div class="move"><button data-key="KeyW">↑</button><button data-key="KeyA">←</button><button data-key="KeyS">↓</button><button data-key="KeyD">→</button></div>
+<div class="hits"><button data-key="KeyQ">Уклон</button><button data-key="KeyE">Захват</button><button data-key="KeyL">Блок</button><button data-key="KeyJ">Рука</button><button data-key="KeyK">Нога</button></div>
+</div>
+</section>
+<section id="overlay"><div><div id="stat"></div><h2 id="title"></h2><p id="recap"></p><div class="row"><button id="back">К выбору</button><button class="go" id="again"></button></div></div></section>
+<script type="module" src="after-school/main.js"></script>
+</body></html>
