@@ -4,7 +4,7 @@ import {createSuperEffects} from './super-effects.js?v=slider1';
 import {createSliderEffects} from './slider-effects.js';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
-import {loadSchoolToilet} from './school-toilet.js?v=school1';
+import {loadSchoolToilet} from './school-toilet.js?v=toilet2';
 import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=slider1';
 
 const STAGE_X = 13;

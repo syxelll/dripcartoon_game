@@ -1,5 +1,5 @@
 import {beginJump, advanceGroundJump, advanceVertical} from './jump.js?v=cinematic1';
-import {createArena} from './renderer.js?v=school1';
+import {createArena} from './renderer.js?v=toilet2';
 import {CHARACTER_ROSTER} from './character.js?v=slider1';
 import {startAttack, requestPunch, advancePunchBuffer, finishAttack, attackStats,
   attackTravel, attackContact, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=slider1';
