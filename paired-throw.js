@@ -6,14 +6,16 @@ function ease(t) {
   return t * t * (3 - 2 * t);
 }
 
+export function canThrow(attacker, victim, floor) {
+  return Math.abs(victim.x-attacker.x) <= 98 && !attacker.block && !(attacker.cooldown > 0)
+    && [attacker,victim].every(f => f.y === floor && f.jumpPhase === 'ground'
+      && !(f.stun > 0 || f.getupTime > 0 || f.attack || f.throwPose || f.dodgeTime > 0 || f.hp <= 0));
+}
+
 export function beginThrow(attacker, victim, floor, scale = 1) {
+  if (!canThrow(attacker,victim,floor)) return null;
   const pair = [attacker, victim];
   const initialGap = victim.x - attacker.x;
-  if (Math.abs(initialGap) > 98 || attacker.block || attacker.cooldown > 0 || pair.some(f =>
-    f.y !== floor || f.jumpPhase !== 'ground' || f.stun > 0 || f.getupTime > 0 ||
-    f.attack || f.throwPose || f.dodgeTime > 0 || f.hp <= 0
-  )) return null;
-
   const direction = Math.sign(initialGap) || attacker.facing;
   const unit = direction * scale;
   const start = attacker.x;

@@ -1,11 +1,12 @@
 import {beginJump, advanceGroundJump, advanceVertical} from './jump.js?v=cinematic1';
-import {createArena} from './renderer.js?v=store1';
-import {CHARACTER_ROSTER} from './character.js?v=store1';
+import {createArena} from './renderer.js?v=grip1';
+import {CHARACTER_ROSTER} from './character.js?v=grip1';
 import {createProfile,UNLOCKS} from './progression.js?v=store1';
-import {createLobby} from './lobby.js?v=store1';
+import {createLobby} from './lobby.js?v=grip1';
 import {startAttack, requestPunch, advancePunchBuffer, finishAttack, attackStats,
   attackTravel, attackContact, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=store1';
-import {beginThrow} from './paired-throw.js?v=cinematic1';
+import {beginGrapple} from './grapple.js?v=grip1';
+import {createGrappleHUD} from './grappling-hud.js?v=grip1';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#arena');
@@ -30,6 +31,7 @@ const punchPresses = [0,0], kickPresses = new Set(), throwPresses = new Set(), d
 const superPresses = new Set();
 const meters = [$('#super1'),$('#super2')];
 const touchSuper = $('[data-key="r"]');
+const renderGrapple = createGrappleHUD();
 const chains = [{},{}];
 let fighters, activeThrow, state = 'loading', remaining, round, wins;
 let lastWidth = 0, lastHeight = 0;
@@ -301,8 +303,8 @@ function cpu(f,other,dt) {
       f.aiAction = r < .16 ? 'spinKick' : r < .34 ? 'shoulder' : 'wheel';
     } else if (f.id==='slider' && distance<235 && r<.46 && !f.cooldown) {
       f.aiAction = distance>184 ? 'slide' : distance<140 && r<.22 ? 'shove' : 'rebound';
-    } else if (distance > 135) f.aiAction = 'approach';
-    else if (other.block && distance < 96 && r < .4) {
+    } else if (distance > 135 || (other.block && distance>95 && r<.68)) f.aiAction = 'approach';
+    else if (distance < 96 && !f.cooldown && r < (other.block ? .54 : .14)) {
       throwPresses.add(1);
       f.aiAction = 'wait';
     } else {
@@ -404,23 +406,75 @@ function advancePush(f,dt) {
   f.push = Math.abs(f.push-step)<.1 ? 0 : f.push-step;
 }
 
-function advanceThrow(dt) {
-  const {move,i} = activeThrow;
-  const {impact:contact,done} = move.advance(dt);
-  if (contact) {
-    impact(i,18,contact.x,27,{kick:true,finisher:true,direction:contact.direction});
-    arena3d.dust(contact.x,0,1.45);
+// The CPU only gets one escape attempt per hold
+// and uses the same time window and follow-ups as a human opponent.
+function cpuGrapple(pair,dt) {
+  const {move,i}=pair;
+  if (!pair.cpu || move.kind!=='hold') return;
+  if (pair.plannedAt!==move.hits) {
+    pair.plannedAt=move.hits;
+    if (i===0) {
+      const chance=move.hits ? .36 : .18;
+      pair.delay=Math.random()<chance ? (move.hits ? .13 : .22)+Math.random()*.1 : Infinity;
+      pair.plan='break';
+    } else {
+      const r=Math.random();
+      const cornered=(fighters[1].x-600)*move.facing < -340;
+      pair.plan=cornered ? 'reverse' : !move.hits && r<.3 ? 'hook' :
+        r<.44 ? 'sweep' : r<.66 ? 'lift' : r<.82 ? 'reverse' : 'throw';
+      pair.delay=(move.hits ? .32 : .48)+Math.random()*.23;
+    }
   }
-  if (done) activeThrow = null;
+  pair.delay-=dt;
+  if (pair.delay<=0) {
+    pair.delay=Infinity;
+    return pair.plan;
+  }
+}
+
+function advanceThrow(dt) {
+  const {move,i,command} = activeThrow;
+  const bot=cpuGrapple(activeThrow,dt);
+  activeThrow.command=null;
+  const option=command==='break' || bot==='break' ? 'break' : !remaining ? 'throw' : command || bot;
+  const {impact:contact,done} = move.advance(dt,option);
+  if (contact) {
+    const slam=contact.kind!=='hook';
+    impact(i,contact.damage,contact.x,(slam?27:130)*stageScale(),
+      {kick:slam,finisher:slam,direction:contact.direction});
+    if (slam) {
+      arena3d.dust(contact.x,0,contact.kind==='lift'?1.9:1.35);
+      if (contact.kind==='lift') {
+        shake=13;
+        hitStop=.112;
+        tone(61,.34,'triangle');
+      }
+    }
+  }
+  if (done) {
+    for (const f of fighters) {f.aiTime=0;f.aiAction='wait';}
+    activeThrow=null;
+  }
   clearStrikes();
   throwPresses.clear();
 }
 
 function advanceFight(dt) {
-  if (!activeThrow) {
+  if (!activeThrow && remaining>0) {
     for (const i of throwPresses) {
-      const move = beginThrow(fighters[i], fighters[1-i], FLOOR, stageScale());
-      if (move) {activeThrow = {move,i}; break;}
+      const move = beginGrapple(fighters[i], fighters[1-i], FLOOR, stageScale());
+      if (!move) continue;
+      // Also accept a direction pressed in the same tick as the grab.
+      const [left,right,up]=bindings[i];
+      let command=null;
+      if (throwPresses.has(1-i)) command='break';
+      else if (punchPresses[i]) command='hook';
+      else if (kickPresses.has(i)) command='sweep';
+      else if (keys.has(up)) command='lift';
+      else if (keys.has(move.facing>0 ? left : right)) command='reverse';
+      activeThrow={move,i,command,cpu:$('#mode').value==='cpu'};
+      tone(213,.105);
+      break;
     }
     throwPresses.clear();
   }
@@ -528,6 +582,8 @@ function update(dt) {
   if (announcementTime > 0 && (announcementTime -= dt) <= 0) announce('');
   shake = Math.max(0,shake-dt*42);
   chains.forEach((c,i) => {
+    // Keep both body blows and the landing in a single damage counter.
+    if (activeThrow?.i===i && activeThrow.move.hits && activeThrow.move.kind!=='break') return;
     if (c.time > 0 && (c.time -= dt) <= 0) {
       c.count = c.damage = 0;
       $('#combo'+(i+1)).classList.remove('visible');
@@ -556,6 +612,7 @@ function frame(t) {
         elapsed -= dt;
       }
     }
+    renderGrapple(activeThrow && {i:activeThrow.i,cpu:activeThrow.cpu,...activeThrow.move});
     if (state !== 'paused' || canvas.clientWidth !== lastWidth || canvas.clientHeight !== lastHeight) {
       updateMeters();
       arena3d.render(fighters,animationTime,shake,FLOOR,state==='intro'?introTime:null,state==='menu',state==='lobby');
@@ -569,6 +626,21 @@ function frame(t) {
 function press(key) {
   if (state !== 'fight') return;
   const local = $('#mode').value === 'local';
+  // Only fresh presses select a move. Walking into a grab, holding the grab
+  // key or keeping a touch on the pad must not commit a throw automatically.
+  if (activeThrow) {
+    const {move,i}=activeThrow;
+    if ((i && key==='e') || (!i && local && key==='4')) {
+      if (move.canBreak) activeThrow.command='break';
+    } else if ((!i || local) && activeThrow.command!=='break') {
+      const [left,right,up,,hand,foot]=bindings[i];
+      const away=move.facing>0 ? left : right;
+      const option=key===hand?'hook':key===foot?'sweep':key===up?'lift':
+        key===away?'reverse':key===(i?'4':'e')?'throw':null;
+      if (option) activeThrow.command=option;
+    }
+    return;
+  }
   if (key === 'j' || (local && key === '1')) {
     const i = key === 'j' ? 0 : 1;
     punchPresses[i] = Math.min(3,punchPresses[i]+1);
@@ -586,6 +658,7 @@ function clearStrikes() {
   superPresses.clear();
 }
 function clearInput() {
+  if (activeThrow) activeThrow.command=null;
   keys.clear();
   keyboardHeld.clear();
   touchPointers.clear();

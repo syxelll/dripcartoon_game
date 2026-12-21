@@ -9,6 +9,8 @@ import {addSliderOutfit} from './slider-outfit.js?v=glide3';
 import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js?v=glide3';
 import {wear} from './streetwear.js?v=store1';
 import {createArm} from './arm-pose.js';
+import {createClinchPose} from './clinch-pose.js?v=grip1';
+import {createSweepPose} from './sweep-pose.js?v=grip1';
 
 // Keep visual body size, movement and hit distances in the same world scale.
 export const FIGHTER_HEIGHT = 1.8;
@@ -326,6 +328,26 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     const rider = id === 'rider' ? mountRider(root,pivot,mesh,soles,FIGHTER_WORLD_UNITS) : null;
     const slider = id === 'slider' ? createSliderMotion(root,mesh,soles) : null;
     const spit = id === 'bomzh' ? makeSpitPose(root,mesh) : null;
+    const clinch = createClinchPose(root,mesh);
+    const sweep = createSweepPose(root,mesh,soles);
+    const spine = mesh.getObjectByName('c_spine_01x');
+    const centre = new THREE.Vector3(), target = new THREE.Vector3();
+    const turn = new THREE.Quaternion(), angles = new THREE.Euler();
+    let carried = false;
+    // Pin the waist, not the rig's floor origin. The joints keep the motion
+    // of the animated fall, and the parked wheel stays on the ground.
+    function carry({x,y,z,roll,yaw,amount}) {
+      pivot.updateWorldMatrix(true,true);
+      centre.setFromMatrixPosition(spine.matrixWorld);
+      pivot.parent.worldToLocal(centre);
+      target.set(x,y,z).lerp(centre,1-amount);
+      turn.setFromEuler(angles.set(0,yaw,roll*amount,'ZYX'));
+      pivot.position.sub(centre).applyQuaternion(turn).add(target);
+      pivot.quaternion.premultiply(turn);
+      for (const {shade} of soles) shade.material.uniforms.strength.value *= 1-amount;
+      pivot.updateMatrixWorld(true);
+      carried=true;
+    }
     const contact = new THREE.Vector3();
     function groundFeet(allowLift) {
       root.updateMatrixWorld(true);
@@ -415,6 +437,13 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     }
 
     function update(f, dt, floor, introTime = null) {
+      if (carried) {
+        pivot.position.set(0,0,0);
+        pivot.rotation.set(0,Math.PI/2,0);
+        carried=false;
+      }
+      clinch.restore();
+      sweep.restore();
       fitting?.restore();
       rider?.restore();
       slider?.restore();
@@ -453,7 +482,10 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
 
       const duration = active.getClip().duration;
       if (inIntro) active.time = Math.min(duration, introTime);
-      else if (f.throwPose) active.time = Math.min(duration, f.throwPose.time);
+      else if (f.throwPose) {
+        active.paused = true;
+        active.time = Math.min(duration, f.throwPose.time);
+      }
       else if (striking) {
         const attack = f.attack;
         const phase = Math.min(1, attack.time / (attack.duration || duration));
@@ -492,6 +524,9 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       }
       rider?.update(f,dt,floor,name,fresh,introTime);
       slider?.update(f,dt,name,fresh,introTime);
+      sweep.update(f.throwPose);
+      clinch.update(f.throwPose);
+      if (f.throwPose?.carry) carry(f.throwPose.carry);
       if (f.preview) fitting?.apply();
       coat?.update(f,dt,introTime);
       hair?.update(f,dt,introTime);

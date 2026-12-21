@@ -1,12 +1,12 @@
 import * as THREE from './vendor/three.module.js';
 import {createCombatEffects} from './combat-effects.js?v=rider1';
 import {createSuperEffects} from './super-effects.js?v=store1';
-import {createShowroom} from './showroom.js?v=store1';
+import {createShowroom} from './showroom.js?v=grip1';
 import {createSliderEffects} from './slider-effects.js?v=glide3';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
 import {loadSchoolToilet} from './school-toilet.js?v=toilet2';
-import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=store1';
+import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=grip1';
 
 const STAGE_X = 13;
 const STAGE_Z = .3;
@@ -127,19 +127,21 @@ export function createArena(canvas,initialCharacters,outfit) {
     const night = locationInfo.id === 'kitay-gorod';
     // A prone rig extends beyond its standing origin. Track the torso on the way down.
     const points = fighters.map(f => {
+      if (f.throwPose?.focus != null) return f.throwPose.focus;
       const prone = f.throwPose ? f.throwPose.framing ?? 0 : f.hp <= 0 ? 1 : Math.min(1,f.getupTime*4);
       return f.x - f.facing * 98 * prone;
     });
     const distance = Math.abs(points[0]-points[1]) / FIGHTER_WORLD_UNITS;
     const center = toWorldX((points[0]+points[1])/2);
     const airborne = Math.max(0,(floor-Math.min(fighters[0].y,fighters[1].y))/FIGHTER_WORLD_UNITS);
+    const overhead = fighters[0].throwPose?.overhead || fighters[1].throwPose?.overhead || 0;
     const throwing = !!fighters[0].throwPose;
     const rising = fighters.some(f=>f.attack?.finisher ||
       (f.attack?.type==='super' && f.id!=='bomzh')) ? .22 : 0;
-    const desiredY = (night ? 1.07 : 1.02) + airborne * .59 + rising;
+    const desiredY = (night ? 1.07 : 1.02) + airborne * .59 + rising + .73*overhead;
     const room = throwing ? 1.04 : .68;
     const fit = (distance*.5 + room) / (Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
-    const desiredDistance = Math.max(menu ? 4.65 : 4.23, fit*1.04, 4.12 + airborne*1.6 + rising*1.65);
+    const desiredDistance = Math.max(menu ? 4.65 : 4.23, fit*1.04, 4.12 + airborne*1.6 + rising*1.65, 4.23 + overhead*2.12);
     // Ease the dolly in, but always frame both fighters on a sudden jump or separation.
     const blend = cameraDistance ? 1-Math.exp(-dt*9) : 1;
     cameraDistance = Math.max(fit, THREE.MathUtils.lerp(cameraDistance,desiredDistance,blend));

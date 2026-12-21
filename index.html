@@ -6,7 +6,7 @@
   <title>DRIPCARTOON — Fight Club</title>
   <link rel="icon" href="assets/portraits/slider-glide.png">
   <link rel="preload" href="assets/fonts/russo.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="style.css?v=store1">
+  <link rel="stylesheet" href="style.css?v=grip1">
   <link rel="stylesheet" href="assets/lobby.css?v=store1">
 </head>
 <body data-state="loading">
@@ -104,10 +104,22 @@
     </label>
   </section>
   <div id="announcement" aria-live="polite"></div>
+  <div id="grappleHUD" hidden role="status">
+    <strong></strong>
+    <div class="grapple-moves">
+      <span><kbd></kbd>В корпус</span>
+      <span><kbd></kbd>Подсечка</span>
+      <span><kbd></kbd>Подъём</span>
+      <span><kbd></kbd>За спину</span>
+      <span><kbd></kbd>Бросок</span>
+    </div>
+    <span class="grapple-escape"><kbd></kbd>Вырваться</span>
+    <i aria-hidden="true"></i>
+  </div>
   <button id="skip">Пропустить <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 6 7-6 7m9-14 6 7-6 7"/></svg></button>
   <div class="touch" aria-label="Сенсорное управление">
     <div><button data-key="w" aria-label="Прыжок">↑</button><button data-key="a" aria-label="Влево">←</button><button data-key="s" aria-label="Присесть">↓</button><button data-key="d" aria-label="Вправо">→</button></div>
-    <div><button data-key="q">Уклон</button><button data-key="r" aria-label="Суперудар"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 1H6L3 14h6L7 24 22 8h-9l5-7Z"/></svg>Супер</button><button data-key="e">Бросок</button><button data-key="l">Блок</button><button data-key="j">Рука</button><button data-key="k">Нога</button></div>
+    <div><button data-key="q">Уклон</button><button data-key="r" aria-label="Суперудар"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 1H6L3 14h6L7 24 22 8h-9l5-7Z"/></svg>Супер</button><button data-key="e">Захват</button><button data-key="l">Блок</button><button data-key="j">Рука</button><button data-key="k">Нога</button></div>
   </div>
   <section id="overlay">
     <h2 id="result">Пауза</h2>
@@ -125,9 +137,17 @@
       <tr><td>Удар рукой</td><td>J</td><td>1</td></tr>
       <tr><td>Удар ногой</td><td>K</td><td>2</td></tr>
       <tr><td>Блок</td><td>L</td><td>3</td></tr>
-      <tr><td>Бросок вблизи</td><td>E</td><td>4</td></tr>
+      <tr><td>Захват вблизи</td><td>E</td><td>4</td></tr>
       <tr><td>Уклон</td><td>Q</td><td>5</td></tr>
       <tr class="special-keys"><td>Суперудар</td><td>R</td><td>6</td></tr>
+      <tr><th colspan="3">После захвата</th></tr>
+      <tr><td>Удар в корпус (до двух)</td><td>J</td><td>1</td></tr>
+      <tr><td>Подсечка</td><td>K</td><td>2</td></tr>
+      <tr><td>Поднять и бросить</td><td>W</td><td>↑</td></tr>
+      <tr><td>Через плечо</td><td>Назад</td><td>Назад</td></tr>
+      <tr><td>Бросок вперёд</td><td>E</td><td>4</td></tr>
+      <tr><td>Вырваться из захвата</td><td>E</td><td>4</td></tr>
+      <tr><td colspan="3" class="grapple-help">Подойди вплотную и нажми захват. Он проходит через блок. Выбери приём, пока идёт отсчёт, иначе боец бросит соперника вперёд. Если схватили тебя, нажми свою кнопку захвата, пока видишь «Вырваться». После удара в корпус будет ещё один шанс.</td></tr>
       <tr><th colspan="3">Приёмы Слайдера</th></tr>
       <tr><td>Толчок</td><td>Вперёд + J</td><td>Вперёд + 1</td></tr>
       <tr><td>Подкат</td><td>Вперёд + K</td><td>Вперёд + 2</td></tr>
@@ -151,6 +171,6 @@
     <p>Матч до двух побед. Пробел пропускает интро. Esc ставит бой на паузу.</p>
   </dialog>
 </main>
-<script type="module" src="./game.js?v=store1"></script>
+<script type="module" src="./game.js?v=grip1"></script>
 </body>
 </html>

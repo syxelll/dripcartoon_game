@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.js';
-import {loadCharacters} from './character.js?v=store1';
+import {loadCharacters} from './character.js?v=grip1';
 
 // The dressing room uses the current arena and renderer. Its stand-in owns
 // a separate skeleton so previewing an item never changes a combatant.
