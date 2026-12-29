@@ -58,8 +58,8 @@ export function beginThrow(attacker, victim, floor, scale = 1) {
       impact = {x: origin + 211 * unit, direction};
     }
 
-    // Both bodies end prone. The thrower pushes back up through the last
-    // few frames, while the receiver tumbles clear into the getup pose.
+    // Both bodies end prone. Push into a crouch before standing, keeping
+    // the slam's final pose as the outgoing frame throughout the blend.
     const rise = elapsed - duration - .06;
     if (rise > 0) {
       b.blend = .24;
@@ -72,13 +72,10 @@ export function beginThrow(attacker, victim, floor, scale = 1) {
       b.offsetX *= 1 - ease(roll);
       b.framing = ease(roll) * (victim.hp > 0 ? ease((recovery - rise) / .25) : 1);
       victim.y = floor - 18 * scale * Math.sin(Math.PI * roll);
-      a.time = Math.max(.6, duration - rise * 1.1);
-    }
-    if (rise > .3) {
-      a.role = 'block';
-      a.time = .08;
-      a.blend = .22;
-      a.offsetX *= 1 - ease((rise - .3) / a.blend);
+      a.role = 'crouch';
+      a.time = .3 + .33 * ease((rise - .15) / .42);
+      a.blend = .28;
+      a.offsetX *= 1 - ease(rise / a.blend);
     }
 
     const done = rise >= recovery;

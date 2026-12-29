@@ -1,4 +1,4 @@
-import {canThrow,beginThrow} from './paired-throw.js?v=grip1';
+import {canThrow,beginThrow} from './paired-throw.js?v=motion1';
 
 // Both fighters share one clock. Only the game applies damage, knockouts and
 // hit stop. Positions here are in metres along the attacker's initial facing.
@@ -22,6 +22,10 @@ const throws = {
 // KnockDown clip folds the legs and shoulders. Each key is time, x, y, z,
 // extra roll in the rig's local plane. Keep the downstroke accelerating.
 const paths = {
+  sweep:[
+    [.25,.68,.99,-.06,0], [.33,.74,.98,-.08,-.06], [.42,1.08,.85,-.10,-.23],
+    [.46,1.24,.74,-.08,-.46], [.51,1.38,.54,-.05,-.19], [.58,1.47,.16,0,0]
+  ],
   lift:[
     [0,.73,1.01,0,0], [.27,.51,.94,-.12,.06], [.48,.42,1.45,-.33,.18],
     [.68,-.04,1.98,0,-.07], [.80,-.075,1.95,0,-.04], [.92,-.11,2.01,0,.05],
@@ -30,7 +34,7 @@ const paths = {
   reverse:[
     [0,.73,1.01,0,0], [.16,.46,1.04,-.12,-.06], [.34,.27,1.54,-.36,.17],
     [.51,-.10,1.86,-.28,-.14], [.65,-.77,1.52,-.11,.08],
-    [.74,-1.45,.86,0,.18], [.80,-1.91,.16,0,0]
+    [.74,-1.42,.86,0,.18], [.80,-1.72,.16,0,0]
   ]
 };
 function samplePath(keys,t) {
@@ -54,6 +58,7 @@ export function beginGrapple(a,b,floor,scale=1) {
   const start=a.x, initial=b.x-a.x;
   const anchor=inRing(start+GAP*unit)-GAP*unit;
   let kind='hold', t=0, hits=0, queued, original, landed=false, second=false;
+  let escapeStart;
   const decisionTime=()=>hits ? .86 : LIMIT;
   const escapeTime=()=>hits ? .24 : ESCAPE;
   const canBreak=()=>kind==='hold' && t<escapeTime();
@@ -78,13 +83,22 @@ export function beginGrapple(a,b,floor,scale=1) {
     return {done:true,impact:null};
   }
   function startAction(next) {
+    if (next==='break') escapeStart={x:a.x,gap:b.x-a.x,weight:a.throwPose.grip.weight};
     kind=next;
     second=kind==='hook' && hits===1;
     t=0;
     if (kind==='throw') {
       a.throwPose=b.throwPose=null;
       original=beginThrow(a,b,floor,scale);
+      retainGrip(a,.11);
+      retainGrip(b,.11);
     }
+  }
+  // The mixer fades out Block_High, but its hand targets and bent spine
+  // live outside the clip. Release those gradually as the next pose takes over.
+  function retainGrip(f,end,from=0) {
+    if (t<end) f.throwPose.grip={kind:'hold',t:0,victim:f===b,weight:1-ease(t,from,end)};
+    else if (original) f.throwPose.grip=null;
   }
   function hold() {
     const weight=hits?1:ease(t,0,.14);
@@ -98,13 +112,16 @@ export function beginGrapple(a,b,floor,scale=1) {
     }
   }
   function escape() {
-    const split=ease(t,0,.23);
-    const x=anchor-.33*unit*split;
-    const gap=(GAP+.70*split)*unit;
+    // Let the forearms brace before the shove. A very early escape starts
+    // from the actual separation, even if neither hand has landed yet.
+    const brace=ease(t,0,.065), split=ease(t,.065,.23);
+    const x=escapeStart.x+(anchor-escapeStart.x)*brace-.33*unit*split;
+    const gap=escapeStart.gap+((GAP-.025)*unit-escapeStart.gap)*brace+.725*unit*split;
     a.x=inRing(inRing(x+gap)-gap);
     b.x=inRing(a.x+gap);
-    pose(a,false,1-split);
-    pose(b,true,1-split);
+    const weight=(escapeStart.weight+(1-escapeStart.weight)*brace)*(1-ease(t,.115,.23));
+    pose(a,false,weight);
+    pose(b,true,weight);
     if (t>=.23) return release();
   }
 
@@ -112,6 +129,8 @@ export function beginGrapple(a,b,floor,scale=1) {
     if (original) {
       const {impact,done}=original.advance(dt);
       if (done) return release();
+      retainGrip(a,.11);
+      retainGrip(b,.11);
       if (impact) return {done:false,impact:{...impact,kind,damage:18}};
       return;
     }
@@ -129,8 +148,10 @@ export function beginGrapple(a,b,floor,scale=1) {
     const weight=1-ease(t,contact+.045,recovery);
     pose(a,false,weight);
     pose(b,true,0);
+    if (kind==='sweep') retainGrip(b,.33,.15);
+    else retainGrip(b,.17);
     const v=b.throwPose;
-    const fall=kind==='sweep' ? ease(t,.22,contact) : ease(t,.09,reverse ? .54 : .68);
+    const fall=kind==='sweep' ? ease(t,.27,contact) : ease(t,.09,reverse ? .54 : .68);
     v.role='knockdown';
     v.time=.30*fall+Math.max(0,t-contact)*1.9;
     v.framing=fall;
@@ -140,16 +161,34 @@ export function beginGrapple(a,b,floor,scale=1) {
       b.facing=facing;
       v.receiver=rise<.23;
     }
-    if (reverse && t>=recovery) a.facing=-facing;
-    if (kind!=='sweep' && t<contact) {
+    if (reverse && t>contact+.06) {
+      // Turn around the hips on the follow-through instead of mirroring
+      // the entire stance in one frame when the opponent lands behind us.
+      if (t>=recovery) a.facing=-facing;
+      else {
+        const yaw=-Math.PI*ease(t,contact+.06,recovery);
+        const hip=a.id==='bomzh' ? .083 : .13;
+        a.throwPose.offsetX=unit*hip*(1-Math.cos(yaw));
+        a.throwPose.carry={x:0,y:0,z:0,roll:0,amount:0,yaw};
+      }
+    }
+    if (t<contact) {
       const [x,y,z,roll]=samplePath(paths[kind],t);
       const centre=origin+unit*x;
-      const amount=ease(t,0,.13)*(1-ease(t,contact-.075,contact));
-      v.carry={x:(centre-b.x)/(125*scale*b.facing),y,z,roll,amount,
+      const amount=kind==='sweep' ? ease(t,.25,.36) : ease(t,0,.13);
+      v.carry={x:(centre-b.x)/(125*scale*b.facing),y,z:v.receiver ? -z : z,roll,amount,
         yaw: v.receiver ? Math.PI*(1-ease(t,.14,.51)) : 0};
-      v.focus=centre;
+      v.focus=b.x+(centre-b.x)*amount;
       // Lead the camera up before the opponent reaches the top of the arc.
-      v.overhead=ease(t,.025,reverse ? .32 : .49)*(1-ease(t,contact-.25,contact));
+      if (kind!=='sweep') v.overhead=ease(t,.025,reverse ? .32 : .49)*(1-ease(t,contact-.25,contact));
+    } else if (t<contact+.2) {
+      // Stay pinned until impact, then let the prone rig skid into its
+      // resting position. Offsets are measured at the KnockDown waist.
+      const waist=b.id==='bomzh' ? .70 : .78;
+      const rest=landing+(reverse ? -waist : waist);
+      const impact=paths[kind].at(-1)[1];
+      v.offsetX=unit*(impact-rest)*(1-(t-contact)/.2)**2;
+      v.focus=origin+unit*rest+v.offsetX;
     }
     if (rise>0) {
       v.role=b.hp?'getup':'knockdown';

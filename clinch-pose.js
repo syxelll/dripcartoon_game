@@ -37,13 +37,16 @@ const motion = {
   ],
   break: [
     hold,
-    [.12, .17,.11,.13,0,  .33,1.49,-.30,  .05,1.42,.30],
-    [.23,...hold.slice(1)]
+    [.065,-.16,.31,-.05,-.03, .41,1.32,-.22, .30,1.18,.19],
+    [.13,  .22,.07,.15,.02,   .32,1.51,-.37, .08,1.44,.36],
+    [.23,  .10,.34,-.03,0,    .23,1.28,-.24, .12,1.24,.24]
   ],
   escape: [
     caught,
-    [.12, -.05,1.21,.10,0,  .37,1.31,-.15,  .41,1.35,.11],
-    [.23,...caught.slice(1)]
+    [.054,-.51,.79,.07,-.04, .35,1.27,-.11, .26,1.26,.09],
+    [.103,-.24,1.24,.07,0,   .49,1.31,-.14, .50,1.35,.10],
+    [.156, .04,.72,.10,.01,  .46,1.35,-.18, .42,1.33,.16],
+    [.23, -.09,.41,-.09,0,   .26,1.28,-.16, .19,1.26,.11]
   ],
   lift: [
     hold,
@@ -79,11 +82,19 @@ const motion = {
 function sample(out,{kind,t,victim,second}) {
   if (kind==='hold') {
     out.set(victim ? caught : hold);
-    // Shared breathing rhythm, with a smaller counter-movement on the guard.
-    const sway = Math.sin(t*6.4);
-    out[1] += (victim ? .042 : -.036)*sway;
-    out[4] += .012*Math.sin(t*6.4+.45);
-    out[6] += .014*sway;
+    // Take up the slack in the collar, then let the defender brace and
+    // pull back. Both hands follow the opponent's chest in opposing frames.
+    const pulse=(a,b,c)=>MathUtils.smoothstep(t,a,b)-MathUtils.smoothstep(t,b,c);
+    const tug=pulse(.075,.19,.38)-.65*pulse(.51,.68,.86);
+    const sway=Math.sin(t*6.4);
+    out[1] += (victim ? -1 : 1)*(.13*tug-.034*sway);
+    out[2] += (victim ? -.12 : .12)*tug;
+    out[3] += (victim ? .09 : -.08)*tug;
+    out[4] += .012*sway-.035*tug;
+    out[5] += (victim ? .08 : -.08)*tug;
+    out[8] += (victim ? .06 : -.06)*tug;
+    out[6] += .014*sway-.045*tug;
+    out[9] -= .035*tug;
     return;
   }
   const action = victim ? (kind==='hook' ? 'hit' : 'escape') : second ? 'shovel' : kind;
@@ -170,7 +181,10 @@ export function createClinchPose(root,mesh) {
       local.decompose(node.position,node.quaternion,node.scale);
     }
     root.updateMatrixWorld(true);
-    for(const arm of arms)arm.apply(inverse,w,frame);
+    // Catch with the lead hand before the rear hand closes on the shirt.
+    const reach=grip.kind==='hold' && !grip.victim && grip.t>0;
+    arms[0].apply(inverse,reach ? w*(2-w) : w,frame);
+    arms[1].apply(inverse,reach ? w*w : w,frame);
   }
   return {update,restore};
 }

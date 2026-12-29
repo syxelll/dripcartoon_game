@@ -17,11 +17,18 @@ export function sliderClip(attack,clips) {
 // The slide uses the procedural leg pose below. The three Glitch clips run on
 // one attack clock, so a pause or hit stop freezes the exact contact pose.
 export function sliderSample({type,time:t}) {
-  if (type==='rebound') return .49*smoothstep(t,.21,.43)+.51*smoothstep(t,.565,.82);
+  // Chamber on the retreat, snap the boot out on the return, then fold
+  // the knee before lowering the leg. Keep moving slightly during contact.
+  if (type==='rebound') return .26*smoothstep(t,.17,.34)+.23*smoothstep(t,.34,.43)
+    +.09*smoothstep(t,.43,.56)+.24*smoothstep(t,.56,.681)+.18*smoothstep(t,.681,.82);
   if (type==='super') {
-    if (t<.445) return .38*smoothstep(t,.08,.30)+.35*smoothstep(t,.39,.45);
-    if (t<.715) return .4*smoothstep(t,.45,.58)+.45*smoothstep(t,.63,.72);
-    return .67*smoothstep(t,.715,.875)+.33*smoothstep(t,.9,1.22);
+    // Glitch hits low, straight and rising on three separate beats.
+    if (t<.445) return .18*smoothstep(t,.04,.226)+.20*smoothstep(t,.226,.32)
+      +.091*smoothstep(t,.32,.396)+.22*smoothstep(t,.396,.445);
+    if (t<.715) return .14*smoothstep(t,.445,.519)+.26*smoothstep(t,.519,.59)
+      +.09*smoothstep(t,.59,.666)+.245*smoothstep(t,.666,.715);
+    return .35*smoothstep(t,.715,.8)+.26*smoothstep(t,.8,.86)
+      +.108*smoothstep(t,.86,.968)+.282*smoothstep(t,.968,1.24);
   }
 }
 
@@ -140,8 +147,12 @@ function slideDetails(mesh) {
     const aim = new Matrix4();
     if(!i) aim.makeRotationY(1.22).multiply(new Matrix4().makeRotationX(.15));
     else aim.makeRotationY(i===1 ? .48 : -.09).multiply(new Matrix4().makeRotationZ(i===1 ? -.52 : .87));
-    aim.multiply(inverseBind(bone).clone().invert());
-    return {bone,aim,saved:new Quaternion()};
+    const bind=inverseBind(bone).clone().invert();
+    // For the two-handed push, point the fingers up and turn both palms
+    // out towards the opponent. Left and right bind axes are mirrored.
+    const palm=i && new Matrix4().makeRotationY(i===1 ? Math.PI : 0)
+      .multiply(new Matrix4().makeRotationZ(i===1 ? -2.29 : 2.29)).multiply(bind);
+    return {bone,aim:aim.multiply(bind),palm,saved:new Quaternion()};
   });
   const joints=[...targets,...fingers];
   const transform=new Matrix4(), rotation=new Matrix4(), q=new Quaternion();
@@ -151,13 +162,15 @@ function slideDetails(mesh) {
       if(posed) for(const {bone,saved} of joints)bone.quaternion.copy(saved);
       posed=false;
     },
-    apply(inverse,amount) {
+    apply(inverse,reach,push) {
+      const amount=Math.max(reach,push);
       if(amount<=0)return;
       posed=true;
       for (const {bone,saved} of joints)saved.copy(bone.quaternion);
       for (const {bone,rest} of fingers)bone.quaternion.slerp(rest,amount);
-      for (const {bone,aim} of targets) {
-        transform.multiplyMatrices(inverse,bone.parent.matrixWorld).invert().multiply(aim);
+      for (const {bone,aim,palm} of targets) {
+        if(push && !palm)continue;
+        transform.multiplyMatrices(inverse,bone.parent.matrixWorld).invert().multiply(push ? palm : aim);
         bone.quaternion.slerp(q.setFromRotationMatrix(rotation.extractRotation(transform)),amount);
       }
     }
@@ -190,11 +203,18 @@ export function createSliderMotion(root,mesh,soles=[]) {
   function update(f,dt,clip,fresh,intro) {
     const resting=clip==='Idle_Fight';
     const {type,time:t}=f.attack || {};
+    const glitch=type==='super';
     const slide=type==='slide' ? envelope(t,0,.22,.41,.67) :
-      type==='super' ? envelope(t,.09,.28,.39,.46) : 0;
-    const wind=type==='rebound' ? envelope(t,0,.17,.22,.38) : 0;
-    const strike=type==='shove' ? envelope(t,.045,.18,.27,.5) : 0;
-    const draw=type==='shove' ? envelope(t,0,.065,.08,.145) : 0;
+      glitch ? envelope(t,.09,.277,.39,.46) : 0;
+    const skid=type==='slide' ? envelope(t,.13,.24,.25,.396) : 0;
+    const brake=type==='slide' ? envelope(t,.29,.423,.433,.537) : 0;
+    const wind=type==='rebound' ? envelope(t,0,.167,.23,.356) : 0;
+    const kick=type==='rebound' ? envelope(t,.356,.43,.51,.685) : 0;
+    const strike=type==='shove' ? envelope(t,.078,.18,.24,.428) : 0;
+    const draw=type==='shove' ? envelope(t,0,.075,.093,.173) : 0;
+    const palms=type==='shove' ? envelope(t,.048,.128,.306,.41) : 0;
+    const cross=glitch ? envelope(t,.458,.59,.645,.711) : 0;
+    const launch=glitch ? envelope(t,.731,.848,.96,1.137) : 0;
     const entering=intro!=null;
     // Compress the same entrance keys to the attack's contact and recovery windows.
     const time=entering ? intro : type!=='slide' ? 0
@@ -210,15 +230,17 @@ export function createSliderMotion(root,mesh,soles=[]) {
     relaxed=damp(relaxed,resting ? 1 : 0,resting ? 15 : 46,dt);
     if (f.throwPose || f.hp<=0 || f.getupTime || f.stun) relaxed=0;
     if (entering) root.position.x-=2.81*travel*f.facing;
-    if(type==='slide')root.position.x+=.29*reach*f.facing;
-    const weight=Math.max(relaxed,slide,wind,strike,stepping);
-    if (weight<.002) return;
+    if(type==='slide')root.position.x+=(.29*reach+.119*skid-.082*brake)*f.facing;
+    const weight=Math.max(relaxed,slide,wind,strike,draw,stepping);
+    if (Math.max(weight,kick,cross,launch)<.002) return;
     const speed=entering ? travel : glide;
     const beat=Math.sin(clock*4.4);
-    const lean=(.035+.024*beat-.25*speed)*relaxed-.54*strike+.18*draw+.29*wind+(type==='slide' ? -.12 : .27)*slide
+    const lean=(.035+.024*beat-.25*speed)*relaxed-.71*strike+.22*draw+.34*wind+.14*kick
+      +(type==='slide' ? -.12 : .16)*slide+.14*skid-.228*brake-.189*cross-.11*launch
       -.32*envelope(time,.35,.74,.85,1.17)+.57*reach-.48*envelope(time,1.71,1.98,2.04,2.34);
 
-    const yaw=(-.24+.14*speed)*relaxed+.74*stepping+.08*reach+.75*strike;
+    const yaw=(-.24+.14*speed)*relaxed+.74*stepping+.08*reach+1.24*strike+.56*draw-.23*wind
+      -.11*skid+.28*brake;
     root.updateWorldMatrix(true,true);
     inverse.copy(root.matrixWorld).invert();
     pivot.setFromMatrixPosition(hip.matrixWorld).applyMatrix4(inverse);
@@ -240,6 +262,7 @@ export function createSliderMotion(root,mesh,soles=[]) {
     root.updateMatrixWorld(true);
     if(stepping)knees.pose(inverse,time,stepping);
     for (const {side,pose} of arms) {
+      let amount=weight;
       const sway=side*(.04*beat-.13);
       upper.set(sway-.73*speed,-1,.49*side);
       lower.set(.17+sway-.72*speed,-1,.3*side);
@@ -251,25 +274,37 @@ export function createSliderMotion(root,mesh,soles=[]) {
           upper.lerp(goal.set(-.34,-1,.64),reach);
           lower.lerp(goal.set(-.13,-1,.52),reach);
         } else {
-          upper.lerp(goal.set(1,.06,-.19),reach);
-          lower.lerp(goal.set(1,-.10,.10),reach);
+          upper.lerp(goal.set(1,.06+.21*skid-.31*brake,-.19),reach);
+          lower.lerp(goal.set(1,-.10+.23*skid-.48*brake,.10),reach);
         }
       }
       if (slide && !stepping) {
-        upper.lerp(goal.set(-side,-.66,side*.54),slide);
-        lower.lerp(goal.set(-side,-.87,side*.48),slide);
+        upper.lerp(goal.set(-side,-.55,side*.54),slide);
+        lower.lerp(goal.set(-side,side>0 ? -.87 : .39,side*.41),slide);
       }
       if (wind || draw) {
-        upper.lerp(goal.set(-.7,-.63,side*.55),wind+draw);
-        lower.lerp(goal.set(.85,.51,side*.27),wind+draw);
+        upper.lerp(goal.set(-.47,-.81,side*.64),wind+draw);
+        lower.lerp(goal.set(.77,.71,-side*.39),wind+draw);
       }
       if (strike) {
-        upper.lerp(goal.set(1,.03,.24*side),strike);
-        lower.lerp(goal.set(1,.24,.08*side),strike);
+        upper.lerp(goal.set(1,-.21,.19*side),strike);
+        lower.lerp(goal.set(1,.05,-.08*side),strike);
       }
-      pose(inverse,weight,upper,lower);
+      // Protect the jaw with the free hand. The punching arm follows
+      // its original Blender keys throughout the cross and uppercut.
+      const guard=side<0 ? Math.max(cross,kick) : launch;
+      if (guard) {
+        upper.set(.45,-1,.27*side);
+        lower.set(.36,1,.04*side);
+        amount=Math.max(amount,guard);
+      } else if(kick && side>0) {
+        upper.set(-.85,-.65,.53);
+        lower.set(-.85,-.47,.36);
+        amount=Math.max(amount,kick);
+      }
+      pose(inverse,amount,upper,lower);
     }
-    details.apply(inverse,reach);
+    details.apply(inverse,reach,palms);
     modified=true;
   }
   return {restore,update};

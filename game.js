@@ -1,12 +1,12 @@
 import {beginJump, advanceGroundJump, advanceVertical} from './jump.js?v=cinematic1';
-import {createArena} from './renderer.js?v=grip1';
-import {CHARACTER_ROSTER} from './character.js?v=grip1';
+import {createArena} from './renderer.js?v=motion1';
+import {CHARACTER_ROSTER, FIGHTER_WORLD_UNITS} from './character.js?v=motion1';
 import {createProfile,UNLOCKS} from './progression.js?v=store1';
-import {createLobby} from './lobby.js?v=grip1';
+import {createLobby} from './lobby.js?v=motion1';
 import {startAttack, requestPunch, advancePunchBuffer, finishAttack, attackStats,
   attackTravel, attackContact, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=store1';
-import {beginGrapple} from './grapple.js?v=grip1';
-import {createGrappleHUD} from './grappling-hud.js?v=grip1';
+import {beginGrapple} from './grapple.js?v=motion1';
+import {createGrappleHUD} from './grappling-hud.js?v=motion1';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#arena');
@@ -343,7 +343,7 @@ function impact(i,damage,x,height,options) {
   target.hp = Math.max(0,target.hp-damage);
   shake = blocked ? 1.4 : options.special ? 12 : finisher ? 10 : 5;
   arena3d.hit(x,height,options);
-  hitStop = Math.max(hitStop,blocked ? .024 : options.special ? .095 : finisher ? .08 : .045);
+  hitStop = Math.max(hitStop,blocked ? .024 : options.special ? .095 : finisher ? .08 : options.kick ? .055 : .036);
   const health = $('#hp'+(2-i)).parentNode;
   health.animate([{filter:'brightness(2)'},{filter:'brightness(1)'}],150);
   if (!blocked) {
@@ -378,6 +378,8 @@ function strike(f,i) {
   const special = a.type==='super' && !stats.partial;
   const wheel = a.type === 'wheel' || (special && f.rider);
   const blocked = other.block, kick = low || a.type==='rebound' || wheel || /kick/i.test(a.type);
+  const before = other.x;
+  a.contact = {time:a.time,blocked,gap:Math.abs(before-f.x)/(stageScale()*FIGHTER_WORLD_UNITS)};
   other.hitBlocked = blocked;
   other.stun = blocked ? .08 : stats.stun ?? .21;
   other.punchQueue = other.punchBufferTime = 0;
@@ -394,9 +396,12 @@ function strike(f,i) {
   }
   const height = stats.height ?? (a.finisher ? 194 : a.type === 'crouchKick' ? 66 : kick || other.crouching ? 120 : 155);
   impact(i,blocked ? stats.blockDamage ?? (special ? 4 : 2) : stats.damage,other.x-f.facing*19,FLOOR-other.y+height*stageScale(),
-    {blocked,kick,wheel,special,partial:stats.partial,finisher:a.finisher || special,direction:f.facing});
+    {source:i,blocked,kick,wheel,special,partial:stats.partial,finisher:a.finisher || special,direction:f.facing});
   if ((special || a.type==='shove') && !blocked) other.push = f.facing*stats.push;
   else other.x = clampX(other.x + f.facing*(blocked ? 9 : stats.push ?? 16));
+  // Gameplay resolves separation now. The visible body first absorbs the blow.
+  other.recoil = {age:0, guard:blocked, mid:kick, heavy:a.finisher || special,
+    right:a.comboIndex===1 || (special && f.id==='rookie'), slide:before-other.x};
 }
 
 function advancePush(f,dt) {
@@ -472,6 +477,7 @@ function advanceFight(dt) {
       else if (kickPresses.has(i)) command='sweep';
       else if (keys.has(up)) command='lift';
       else if (keys.has(move.facing>0 ? left : right)) command='reverse';
+      for (const f of fighters) f.recoil=null;
       activeThrow={move,i,command,cpu:$('#mode').value==='cpu'};
       tone(213,.105);
       break;
@@ -481,6 +487,10 @@ function advanceFight(dt) {
   if (activeThrow) return advanceThrow(dt);
   fighters.forEach((f,i) => {
     chargeSuper(f,dt);
+    if (f.recoil) {
+      f.recoil.age+=dt;
+      if (f.recoil.age>=(f.recoil.guard ? .08 : .165)) f.recoil=null;
+    }
     f.dodgeTime = Math.max(0,f.dodgeTime-dt);
     f.getupTime = Math.max(0,f.getupTime-dt);
     f.cooldown = Math.max(0,f.cooldown-dt);

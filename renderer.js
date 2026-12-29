@@ -1,13 +1,17 @@
 import * as THREE from './vendor/three.module.js';
 import {createCombatEffects} from './combat-effects.js?v=rider1';
 import {createSuperEffects} from './super-effects.js?v=store1';
-import {createShowroom} from './showroom.js?v=grip1';
+import {createShowroom} from './showroom.js?v=motion1';
 import {createSliderEffects} from './slider-effects.js?v=glide3';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
 import {loadSchoolToilet} from './school-toilet.js?v=toilet2';
-import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=grip1';
+import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=motion1';
 
+const contactJoint = {
+  Jab:'middle1l', Cross:'middle1r', Uppercut:'middle1l',
+  Front_Kick:'toes_01r', Low_Kick:'toes_01l', SitDown_Kick:'toes_01l', Jump_Kick:'toes_01l'
+};
 const STAGE_X = 13;
 const STAGE_Z = .3;
 const toWorldX = x => STAGE_X + (x - 600) / FIGHTER_WORLD_UNITS;
@@ -84,6 +88,7 @@ export function createArena(canvas,initialCharacters,outfit) {
       load:()=>loadSchoolToilet({mobile,x:STAGE_X})}
   ];
   const stages = new Map();
+  const contacts = [], limb = new THREE.Vector3();
   let models = [], introCamera, stage, locationInfo;
   let width = 0, height = 0, lastAnimationTime = 0;
   let cameraDistance = 0, focusX = STAGE_X, focusY = 1;
@@ -218,11 +223,31 @@ export function createArena(canvas,initialCharacters,outfit) {
       return;
     }
     const star = introTime == null ? null : models.find(model => model.introDuration > 0);
+    const scale=locationInfo.id==='kitay-gorod' ? .92 : 1;
+    const distance=Math.abs(fighters[0].x-fighters[1].x)/(scale*FIGHTER_WORLD_UNITS);
     models.forEach((model,i) => {
-      model.root.scale.setScalar(locationInfo.id==='kitay-gorod' ? .92 : 1);
+      model.root.scale.setScalar(scale);
       model.root.visible = !star || model===star;
-      model.update(fighters[i],dt,floor,model===star ? introTime : null);
+      model.update(fighters[i],dt,floor,model===star ? introTime : null,distance);
     });
+    // Resolve sparks after sampling both skeletons, on the very frame that
+    // stopped the simulation. Keep the flash in front of the defender.
+    for (const {position,options} of contacts) {
+      const i=options.source, model=models[i], attack=fighters[i].attack;
+      if (attack) {
+        const name=model.activeClip.replace(/^Shared_/, '');
+        const knee=name==='Front_Kick' && attack.type==='kick' && attack.contact?.gap<.72;
+        const bone=knee ? 'leg_stretchr' : contactJoint[name];
+        if (bone) {
+          model.mesh.getObjectByName(bone).getWorldPosition(limb);
+          position.x=THREE.MathUtils.clamp(limb.x,position.x-.17,position.x+.17);
+          position.y=THREE.MathUtils.clamp(limb.y,.14,models[1-i].root.position.y+1.85*scale);
+          position.z=Math.max(position.z,limb.z+.08);
+        }
+      }
+      effects.hit(position,options);
+    }
+    contacts.length=0;
     frameFight(fighters,dt,time,shake,floor,menu);
     const view = !star ? camera : star.id==='character1' ? introCamera(star,introTime,camera.aspect)
       : followEntrance(star,introTime);
@@ -240,9 +265,11 @@ export function createArena(canvas,initialCharacters,outfit) {
       models[0].setOutfit(outfit);
     },
     get introDuration() { return models.find(model => model.introDuration > 0)?.introDuration ?? 0; },
-    resetEffects() { effects.reset(); superEffects.reset(); sliderEffects.reset(); cameraDistance=0; },
+    resetEffects() { contacts.length=0; effects.reset(); superEffects.reset(); sliderEffects.reset(); cameraDistance=0; },
     hit(x, height, options) {
-      effects.hit(new THREE.Vector3(toWorldX(x),height/FIGHTER_WORLD_UNITS,actorLayer.position.z+.17),options);
+      const position=new THREE.Vector3(toWorldX(x),height/FIGHTER_WORLD_UNITS,actorLayer.position.z+.17);
+      if (options.source==null) effects.hit(position,options);
+      else contacts.push({position,options});
     },
     dust(x,direction,strength) {
       effects.dust(new THREE.Vector3(toWorldX(x),actorLayer.position.y+.02,actorLayer.position.z+.12),{direction,strength});

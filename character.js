@@ -3,14 +3,15 @@ import { GLTFLoader } from './vendor/loaders/GLTFLoader.js';
 import { clone } from './vendor/utils/SkeletonUtils.js';
 import {addRiderHead} from './rider-head.js';
 import {addRiderOutfit} from './rider-outfit.js';
-import {mountRider,RIDE_INTRO} from './rider-motion.js?v=slider1';
+import {mountRider,RIDE_INTRO} from './rider-motion.js?v=motion1';
 import {addSliderHead} from './slider-head.js?v=glide3';
 import {addSliderOutfit} from './slider-outfit.js?v=glide3';
-import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js?v=glide3';
+import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js?v=motion1';
 import {wear} from './streetwear.js?v=store1';
 import {createArm} from './arm-pose.js';
-import {createClinchPose} from './clinch-pose.js?v=grip1';
-import {createSweepPose} from './sweep-pose.js?v=grip1';
+import {strikePhase, createStrikePose} from './strike-motion.js?v=motion1';
+import {createClinchPose} from './clinch-pose.js?v=motion1';
+import {createSweepPose} from './sweep-pose.js?v=motion1';
 
 // Keep visual body size, movement and hit distances in the same world scale.
 export const FIGHTER_HEIGHT = 1.8;
@@ -201,10 +202,12 @@ function makeSpitPose(root,mesh) {
     update(t) {
       root.updateWorldMatrix(true,true);
       inverse.copy(root.matrixWorld).invert();
-      const inhale = smoothstep(t,0,.24)*(1-smoothstep(t,.24,.425));
-      const jet = smoothstep(t,.24,.43)*(1-smoothstep(t,.85,1.22));
+      const gather = smoothstep(t,0,.11)-smoothstep(t,.11,.235);
+      const inhale = smoothstep(t,.08,.28)-smoothstep(t,.28,.435);
+      const jet = smoothstep(t,.29,.45)-smoothstep(t,.84,1.11);
+      const cough = smoothstep(t,.87,1.05)-smoothstep(t,1.05,1.28);
       const pulse = jet*Math.sin(t*46);
-      const lean = .32*inhale-.55*jet+.024*pulse;
+      const lean = -.13*gather+.4*inhale-.55*jet+.024*pulse+.19*cough;
       hinge.setFromMatrixPosition(bone('spine_01x').matrixWorld).applyMatrix4(inverse);
       base.makeRotationZ(lean);
       base.setPosition(origin.copy(hinge).applyMatrix4(base).negate().add(hinge));
@@ -219,7 +222,7 @@ function makeSpitPose(root,mesh) {
           continue;
         }
         if (name===head || name.startsWith('forearm')) {
-          const angle = name===head ? -.15*inhale+.35*jet : -.7*jet-.34*inhale;
+          const angle = name===head ? -.20*inhale+.35*jet-.30*cough : -.7*jet-.34*inhale+.32*cough;
           transform.makeRotationY(name===head ? .56*jet : 0);
           transform.premultiply(local.makeRotationZ(angle));
           hinge.copy(origin).applyMatrix4(transform);
@@ -328,6 +331,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     const rider = id === 'rider' ? mountRider(root,pivot,mesh,soles,FIGHTER_WORLD_UNITS) : null;
     const slider = id === 'slider' ? createSliderMotion(root,mesh,soles) : null;
     const spit = id === 'bomzh' ? makeSpitPose(root,mesh) : null;
+    const strike = createStrikePose(root,mesh);
     const clinch = createClinchPose(root,mesh);
     const sweep = createSweepPose(root,mesh,soles);
     const spine = mesh.getObjectByName('c_spine_01x');
@@ -436,7 +440,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       if (!weight) outgoing.length = 0;
     }
 
-    function update(f, dt, floor, introTime = null) {
+    function update(f, dt, floor, introTime = null, distance = Infinity) {
       if (carried) {
         pivot.position.set(0,0,0);
         pivot.rotation.set(0,Math.PI/2,0);
@@ -448,9 +452,12 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       rider?.restore();
       slider?.restore();
       spit?.restore();
+      strike.restore();
       const inIntro = introTime != null && !!mapping.intro;
       const fresh = lastFighter !== f;
-      const visualX = f.x + (f.throwPose?.offsetX ?? 0);
+      const r=f.recoil;
+      const recoilX = r && !f.throwPose ? r.slide*(1-THREE.MathUtils.smoothstep(r.age,0,r.guard ? .075 : .125)) : 0;
+      const visualX = f.x + (f.throwPose?.offsetX ?? recoilX);
       root.position.set((visualX - 600) / FIGHTER_WORLD_UNITS, (floor - f.y) / FIGHTER_WORLD_UNITS, 0);
       // Mirror normal combat so neither fighter turns their back to the camera.
       // In a paired clip the receiving rig is rotated 180° in Blender.
@@ -488,18 +495,8 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       }
       else if (striking) {
         const attack = f.attack;
-        const phase = Math.min(1, attack.time / (attack.duration || duration));
-        // Preserve the full extension at contact and accelerate the recovery.
-        const start = attack.chained && !attack.finisher ? .12 : 0;
-        // Hold the coil of the solar uppercut, then make the fist rise quickly.
-        const solar = attack.type==='super' && id==='character1';
-        const sample = solar ? (phase<.48 ? phase*.68 : phase<.68 ?
-          .3264+(phase-.48)*2.12 : .7504+(phase-.68)*.78) : start + phase * (1 - start);
-        if (attack.type==='super' && id==='rookie') {
-          // Align the extended right fist in Cross with the dash contact.
-          const ease=THREE.MathUtils.smoothstep, t=attack.time;
-          active.time=duration*(.12*ease(t,0,.26)+.32*ease(t,.26,.44)+.56*ease(t,.45,.92));
-        } else active.time = duration*((slider && sliderSample(attack)) ?? sample);
+        const sample = (slider && sliderSample(attack)) ?? strikePhase(attack,name);
+        active.time = duration*sample;
       } else if (jumping) {
         active.time = Math.min(duration, f.jumpAnimTime || 0);
       } else if (walking) {
@@ -522,6 +519,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
         groundFeet(name === mapping.thrown || name === mapping.knockdown ||
           name === mapping.getup || name === mapping.finisher);
       }
+      if (!inIntro) strike.update(f,name,distance);
       rider?.update(f,dt,floor,name,fresh,introTime);
       slider?.update(f,dt,name,fresh,introTime);
       sweep.update(f.throwPose);
