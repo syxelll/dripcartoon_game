@@ -1,12 +1,12 @@
 import {beginJump, advanceGroundJump, advanceVertical} from './jump.js?v=cinematic1';
-import {createArena} from './renderer.js?v=motion1';
-import {CHARACTER_ROSTER, FIGHTER_WORLD_UNITS} from './character.js?v=motion1';
+import {createArena} from './renderer.js?v=hands1';
+import {CHARACTER_ROSTER, FIGHTER_WORLD_UNITS} from './character.js?v=hands1';
 import {createProfile,UNLOCKS} from './progression.js?v=store1';
-import {createLobby} from './lobby.js?v=motion1';
+import {createLobby} from './lobby.js?v=hands1';
 import {startAttack, requestPunch, advancePunchBuffer, finishAttack, attackStats,
   attackTravel, attackContact, brakeTravel, BRAKE_DURATION, SUPERS, chargeSuper} from './combo.js?v=store1';
-import {beginGrapple} from './grapple.js?v=motion1';
-import {createGrappleHUD} from './grappling-hud.js?v=motion1';
+import {requestGrab,advanceGrab,catchGrab} from './grab-attempt.js?v=hands1';
+import {createGrappleHUD} from './grappling-hud.js?v=hands1';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#arena');
@@ -27,7 +27,7 @@ try {
 const FLOOR = 528;
 const lobby=createLobby({profile,portraits,showroom:arena3d.showroom,play:prepareMatch,dress:arena3d.dress});
 const keys = new Set(), keyboardHeld = new Set(), touchPointers = new Map();
-const punchPresses = [0,0], kickPresses = new Set(), throwPresses = new Set(), dodgePresses = new Set();
+const punchPresses = [0,0], kickPresses = new Set(), dodgePresses = new Set();
 const superPresses = new Set();
 const meters = [$('#super1'),$('#super2')];
 const touchSuper = $('[data-key="r"]');
@@ -60,7 +60,7 @@ function fighter(i) {
     animationDurations: roster.durations, crouching: false, jumpHeld: false, airAttackUsed: false,
     airTime: 0, jumpPhase: 'ground', jumpPrep: 0, jumpLand: 0, jumpAnimTime: 0,
     jumpStrikeQueued: false, getupTime: 0, dodgeTime: 0, reactionId: 0, hitType: 'high', attack: null,
-    cooldown: 0, stun: 0, block: false, moving: false, punchQueue: 0, punchBufferTime: 0,
+    grab:null, grabRequest:null, cooldown: 0, stun: 0, block: false, moving: false, punchQueue: 0, punchBufferTime: 0,
     punchCount: roster.clips.punches.length, finisherIndex: roster.clips.punches.indexOf(roster.clips.finisher),
     finisherDuration: roster.finisherDuration, interrupted: false, aiTime: 0, stride: 0
   };
@@ -305,7 +305,7 @@ function cpu(f,other,dt) {
       f.aiAction = distance>184 ? 'slide' : distance<140 && r<.22 ? 'shove' : 'rebound';
     } else if (distance > 135 || (other.block && distance>95 && r<.68)) f.aiAction = 'approach';
     else if (distance < 96 && !f.cooldown && r < (other.block ? .54 : .14)) {
-      throwPresses.add(1);
+      requestGrab(f);
       f.aiAction = 'wait';
     } else {
       f.aiAction = r < .08 ? 'jumpKick' : r < .20 ? 'lowKick' : r < .50 ? 'punch' :
@@ -442,7 +442,11 @@ function advanceThrow(dt) {
   const bot=cpuGrapple(activeThrow,dt);
   activeThrow.command=null;
   const option=command==='break' || bot==='break' ? 'break' : !remaining ? 'throw' : command || bot;
-  const {impact:contact,done} = move.advance(dt,option);
+  const {impact:contact,done,pushOff} = move.advance(dt,option);
+  if (pushOff) {
+    for (const f of fighters) arena3d.dust(f.x,-f.facing,.55);
+    tone(116,.12);
+  }
   if (contact) {
     const slam=contact.kind!=='hook';
     impact(i,contact.damage,contact.x,(slam?27:130)*stageScale(),
@@ -461,29 +465,9 @@ function advanceThrow(dt) {
     activeThrow=null;
   }
   clearStrikes();
-  throwPresses.clear();
 }
 
 function advanceFight(dt) {
-  if (!activeThrow && remaining>0) {
-    for (const i of throwPresses) {
-      const move = beginGrapple(fighters[i], fighters[1-i], FLOOR, stageScale());
-      if (!move) continue;
-      // Also accept a direction pressed in the same tick as the grab.
-      const [left,right,up]=bindings[i];
-      let command=null;
-      if (throwPresses.has(1-i)) command='break';
-      else if (punchPresses[i]) command='hook';
-      else if (kickPresses.has(i)) command='sweep';
-      else if (keys.has(up)) command='lift';
-      else if (keys.has(move.facing>0 ? left : right)) command='reverse';
-      for (const f of fighters) f.recoil=null;
-      activeThrow={move,i,command,cpu:$('#mode').value==='cpu'};
-      tone(213,.105);
-      break;
-    }
-    throwPresses.clear();
-  }
   if (activeThrow) return advanceThrow(dt);
   fighters.forEach((f,i) => {
     chargeSuper(f,dt);
@@ -495,9 +479,15 @@ function advanceFight(dt) {
     f.getupTime = Math.max(0,f.getupTime-dt);
     f.cooldown = Math.max(0,f.cooldown-dt);
     f.stun = Math.max(0,f.stun-dt);
-    f.facing = fighters[1-i].x >= f.x ? 1 : -1;
+    const opponent=fighters[1-i];
+    f.facing = f.grab?.facing ?? (opponent.x >= f.x ? 1 : -1);
     const oldX = f.x, oldY = f.y;
-    control(f,playerInput(i,dt),dt);
+    advanceGrab(f,dt,FLOOR);
+    if (f.grab) {
+      // Reaching does not pause gravity, landing, the rival or the clock.
+      advanceGroundJump(f,dt);
+      if (f.grab.t===dt) tone(164,.095);
+    } else control(f,playerInput(i,dt),dt);
     advancePush(f,dt);
     if (f.attack && attackStats(f.attack).drive) {
       const a = f.attack, t = a.time;
@@ -525,8 +515,18 @@ function advanceFight(dt) {
   // Resolve both contacts before interrupting either fighter.
   fighters.forEach(strike);
   for (const f of fighters) {
-    if (f.interrupted) { f.attack = null; f.interrupted = false; }
+    if (f.interrupted) { f.attack=f.grab=f.grabRequest=null; f.interrupted=false; }
     else finishAttack(f);
+  }
+  for (const [i,f] of fighters.entries()) {
+    if (!f.grab || !remaining) continue;
+    const opponent=fighters[1-i];
+    f.grab.gap=Math.abs(f.x-opponent.x)/(FIGHTER_WORLD_UNITS*stageScale());
+    const contact=catchGrab(f,opponent,FLOOR,stageScale());
+    if (!contact) continue;
+    activeThrow={...contact,i,cpu:$('#mode').value==='cpu'};
+    tone(213,.105);
+    return;
   }
   const [a,b] = fighters, gap = Math.abs(a.x-b.x);
   if (gap < 72 && Math.abs(a.y-b.y)<110) {
@@ -544,6 +544,7 @@ function finishRound() {
   fighters.forEach(f => {
     f.punchQueue = f.punchBufferTime = 0;
     f.moving = false;
+    f.grab=f.grabRequest=null;
   });
   setState('roundEnd');
   roundDelay = 2.4;
@@ -633,6 +634,13 @@ function frame(t) {
   requestAnimationFrame(frame);
 }
 
+function gripCommand(key,i,facing) {
+  const [left,right,up,,hand,foot]=bindings[i];
+  const away=facing>0 ? left : right;
+  return key===hand?'hook':key===foot?'sweep':key===up?'lift':
+    key===away?'reverse':key===(i?'4':'e')?'throw':null;
+}
+
 function press(key) {
   if (state !== 'fight') return;
   const local = $('#mode').value === 'local';
@@ -643,20 +651,36 @@ function press(key) {
     if ((i && key==='e') || (!i && local && key==='4')) {
       if (move.canBreak) activeThrow.command='break';
     } else if ((!i || local) && activeThrow.command!=='break') {
-      const [left,right,up,,hand,foot]=bindings[i];
-      const away=move.facing>0 ? left : right;
-      const option=key===hand?'hook':key===foot?'sweep':key===up?'lift':
-        key===away?'reverse':key===(i?'4':'e')?'throw':null;
+      const option=gripCommand(key,i,move.facing);
       if (option) activeThrow.command=option;
     }
     return;
+  }
+  if (key==='e' || (local && key==='4')) {
+    const i=key==='e' ? 0 : 1, f=fighters[i];
+    const [left,right,up]=bindings[i];
+    const command=punchPresses[i] ? 'hook' : kickPresses.has(i) ? 'sweep' :
+      keys.has(up) ? 'lift' : keys.has(f.facing>0 ? left : right) ? 'reverse' : null;
+    requestGrab(f,command);
+    return;
+  }
+  // Accept taps between the grab button and contact, including inputs
+  // pressed and released within a single render frame.
+  for (const [i,f] of fighters.entries()) {
+    const reach=f.grabRequest ?? f.grab;
+    if (!reach || (i && !local)) continue;
+    const option=gripCommand(key,i,f.facing);
+    if (option) {
+      reach.command=option;
+      keys.add(key);
+      return;
+    }
   }
   if (key === 'j' || (local && key === '1')) {
     const i = key === 'j' ? 0 : 1;
     punchPresses[i] = Math.min(3,punchPresses[i]+1);
   }
   if (key === 'k' || (local && key === '2')) kickPresses.add(key === 'k' ? 0 : 1);
-  if (key === 'e' || (local && key === '4')) throwPresses.add(key === 'e' ? 0 : 1);
   if (key === 'q' || (local && key === '5')) dodgePresses.add(key === 'q' ? 0 : 1);
   if (key === 'r' || (local && key === '6')) superPresses.add(key === 'r' ? 0 : 1);
   keys.add(key);
@@ -669,10 +693,13 @@ function clearStrikes() {
 }
 function clearInput() {
   if (activeThrow) activeThrow.command=null;
+  for (const f of fighters ?? []) {
+    f.grabRequest=null;
+    if (f.grab) f.grab.command=null;
+  }
   keys.clear();
   keyboardHeld.clear();
   touchPointers.clear();
-  throwPresses.clear();
   clearStrikes();
   document.querySelectorAll('[data-key]').forEach(b=>b.classList.remove('is-pressed'));
 }

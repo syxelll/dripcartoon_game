@@ -1,12 +1,12 @@
 import * as THREE from './vendor/three.module.js';
 import {createCombatEffects} from './combat-effects.js?v=rider1';
 import {createSuperEffects} from './super-effects.js?v=store1';
-import {createShowroom} from './showroom.js?v=motion1';
+import {createShowroom} from './showroom.js?v=hands1';
 import {createSliderEffects} from './slider-effects.js?v=glide3';
 import {loadKitayGorod} from './kitay-gorod.js?v=cinematic1';
 import {createRooftop} from './outdoor/rooftop.js?v=cinematic1';
 import {loadSchoolToilet} from './school-toilet.js?v=toilet2';
-import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=motion1';
+import {loadCharacters, FIGHTER_WORLD_UNITS} from './character.js?v=hands1';
 
 const contactJoint = {
   Jab:'middle1l', Cross:'middle1r', Uppercut:'middle1l',
@@ -91,7 +91,7 @@ export function createArena(canvas,initialCharacters,outfit) {
   const contacts = [], limb = new THREE.Vector3();
   let models = [], introCamera, stage, locationInfo;
   let width = 0, height = 0, lastAnimationTime = 0;
-  let cameraDistance = 0, focusX = STAGE_X, focusY = 1;
+  let cameraDistance = 0, focusX = STAGE_X, focusY = 1, shoulder = 0;
 
   async function setStage(kind) {
     const info = locations.find(entry=>entry.id===kind);
@@ -139,14 +139,39 @@ export function createArena(canvas,initialCharacters,outfit) {
     const distance = Math.abs(points[0]-points[1]) / FIGHTER_WORLD_UNITS;
     const center = toWorldX((points[0]+points[1])/2);
     const airborne = Math.max(0,(floor-Math.min(fighters[0].y,fighters[1].y))/FIGHTER_WORLD_UNITS);
-    const overhead = fighters[0].throwPose?.overhead || fighters[1].throwPose?.overhead || 0;
-    const throwing = !!fighters[0].throwPose;
+    const throwing = fighters.every(f=>f.throwPose);
+    // Only the paired phase moves the camera. A missed reach stays in the
+    // normal fight view. Keep the horizon level as we arc past the hands.
+    const actor = throwing ? fighters.find(f=>f.throwPose.grip?.victim===false) : null;
+    const grip = actor?.throwPose.hands ?? actor?.throwPose.grip;
+    const {smoothstep} = THREE.MathUtils;
+    const animated = grip && !reducedMotion.matches;
+    const held = grip?.kind==='hold' || grip?.kind==='hook';
+    const close = animated && held ? grip.weight : 0;
+    // The Blender throw carries both fighters up together, then to the mat.
+    // The procedural throws already have a shared lift cue on the victim.
+    const forward = grip?.kind==='throw';
+    const crest = forward ? smoothstep(grip.t,.12,.55)-smoothstep(grip.t,.67,.91) : 0;
+    const overhead = fighters[0].throwPose?.overhead || fighters[1].throwPose?.overhead || .32*crest;
+    const arch = animated ? overhead : 0;
+    const prone = fighters[0].throwPose?.framing || fighters[1].throwPose?.framing || 0;
+    const drop = forward ? smoothstep(grip.t,.69,.93) : prone;
+    const landing = animated ? drop*(1-arch)*grip.weight : 0;
+    const turn = grip?.kind==='reverse' ? -1 : 1;
+    const arc = animated ? actor.facing*(.43*close + turn*.64*arch) : 0;
     const rising = fighters.some(f=>f.attack?.finisher ||
       (f.attack?.type==='super' && f.id!=='bomzh')) ? .22 : 0;
-    const desiredY = (night ? 1.07 : 1.02) + airborne * .59 + rising + .73*overhead;
-    const room = throwing ? 1.04 : .68;
+    const portrait = 1-smoothstep(camera.aspect,.6,1);
+    const desiredY = (night ? 1.07 : 1.02) + airborne * .59 + rising
+      + (.73-.23*portrait)*overhead + .058*close - .08*landing;
+    // In portrait, using the full span of a prone body for the initial
+    // clinch would cause an abrupt zoom out as soon as the hands connect.
+    const spread = grip && !held && grip.kind!=='break' ? smoothstep(grip.t,0,.28) : 0;
+    const room = .68 + .36*spread - .075*close + portrait*.44*overhead;
     const fit = (distance*.5 + room) / (Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
-    const desiredDistance = Math.max(menu ? 4.65 : 4.23, fit*1.04, 4.12 + airborne*1.6 + rising*1.65, 4.23 + overhead*2.12);
+    const dolly = .34*close + .26*arch + .18*landing;
+    const desiredDistance = Math.max(menu ? 4.65 : 4.23 + overhead*2.12 - dolly,
+      fit*1.04, 4.12 + airborne*1.6 + rising*1.65 - dolly);
     // Ease the dolly in, but always frame both fighters on a sudden jump or separation.
     const blend = cameraDistance ? 1-Math.exp(-dt*9) : 1;
     cameraDistance = Math.max(fit, THREE.MathUtils.lerp(cameraDistance,desiredDistance,blend));
@@ -154,7 +179,8 @@ export function createArena(canvas,initialCharacters,outfit) {
     if (throwing && camera.aspect < 1) focusX = THREE.MathUtils.clamp(focusX,center-.08,center+.08);
     focusY = THREE.MathUtils.lerp(focusY,desiredY,blend);
     const impulse = reducedMotion.matches ? 0 : shake;
-    const orbit = menu && !reducedMotion.matches ? .15*Math.sin(time*.55) : 0;
+    shoulder = reducedMotion.matches ? 0 : THREE.MathUtils.lerp(shoulder,arc,blend);
+    const orbit = menu && !reducedMotion.matches ? .15*Math.sin(time*.55) : shoulder;
     target.set(focusX,focusY,actorLayer.position.z);
     camera.position.set(
       focusX+orbit+Math.sin(time*96)*impulse*.009,

@@ -5,9 +5,21 @@ import {createArm} from './arm-pose.js';
 // twist, neck pitch, shoulder rise, then left and right wrist goals in metres.
 // The lead hand keeps hold of the collar while the other arm loads the hook.
 const hold = [0, -.10,.48,-.11,0,  .43,1.31,-.12,  .30,1.06,.12];
-const caught = [0, -.44,.54,-.02,-.025,  .30,1.16,-.16,  .19,1.25,.09];
+const caught = [0, -.44,.54,-.02,-.025,  .30,1.15,-.16,  .26,1.135,.145];
 const high = [.68, .06,.98,.22,.076,  .09,1.71,-.22,  -.22,1.71,.14];
 const motion = {
+  // Lead high, slip the other hand under the elbow, then scoop and
+  // recover. A real catch branches out of this same reach on contact.
+  miss: [
+    [0,    0,0,0,0,                  .27,1.22,-.15,  .19,1.21,.16],
+    [.055, .045,.28,-.075,-.04,      .39,1.28,-.24,  .01,1.08,.27],
+    [.114,-.28,.68,.095,-.046,       .73,1.42,-.16,  .36,1.02,.29],
+    [.165,-.47,.85,.155,-.075,       .90,1.49,-.13,  .54,.88,.25],
+    [.221,-.52,1.06,.15,-.085,       .87,1.18,-.045, .68,1.01,.135],
+    [.29, -.36,.81,.065,-.076,       .63,1.04,-.085, .54,1.09,.075],
+    [.388, .025,.32,-.17,-.036,      .27,1.19,-.22,  .14,1.14,.28],
+    [.48,...hold.slice(1)]
+  ],
   hook: [
     hold,
     [.087, .04,-.29,-.25,-.01,  .39,1.30,-.12,  -.31,1.13,.31],
@@ -30,8 +42,8 @@ const motion = {
   ],
   hit: [
     caught,
-    [.17,  -.41,.48,.05,-.02,  .30,1.17,-.15,  .16,1.25,.09],
-    [.21,  -.45,.32,-.1,-.03,  .24,1.24,-.14,  .18,1.33,.15],
+    [.17,  -.41,.48,.05,-.02,  .30,1.17,-.15,  .24,1.15,.095],
+    [.21,  -.45,.32,-.1,-.03,  .24,1.24,-.14,  .23,1.19,.15],
     [.272, -.77,.12,-.2,-.05,  .19,1.13,-.17,  .12,1.16,.14],
     [.43,...caught.slice(1)]
   ],
@@ -79,7 +91,7 @@ const motion = {
   ]
 };
 
-function sample(out,{kind,t,victim,second}) {
+function sample(out,{kind,t,victim,second,gap}) {
   if (kind==='hold') {
     out.set(victim ? caught : hold);
     // Take up the slack in the collar, then let the defender brace and
@@ -103,6 +115,15 @@ function sample(out,{kind,t,victim,second}) {
   while(i<keys.length-1 && keys[i][0]<t)i++;
   const a=keys[i-1], b=keys[i], u=MathUtils.smoothstep(t,a[0],b[0]);
   for(let j=1;j<a.length;j++)out[j]=a[j]+u*(b[j]-a[j]);
+  if (kind==='miss') {
+    // Fold the elbow in close. The outside hand should not pass through
+    // the collar when the two fighters are already chest to chest.
+    const tuck=1-MathUtils.smoothstep(gap ?? 1,.54,1);
+    const reach=MathUtils.smoothstep(t,.055,.114)-MathUtils.smoothstep(t,.22,.38);
+    out[5]-=.29*tuck*reach;
+    out[8]-=.22*tuck*reach;
+    out[1]+=.14*tuck*reach;
+  }
 }
 
 // Aim the two links independently through Auto Rig Pro's twist/stretch
@@ -142,7 +163,7 @@ export function createClinchPose(root,mesh) {
     'forearml','forearmr','forearm_stretchl','forearm_stretchr'].map(name=>({
     node:mesh.getObjectByName(name),saved:new Matrix4()
   }));
-  const frame=new Float32Array(hold.length);
+  const frame=new Float32Array(hold.length), entering=new Float32Array(hold.length);
   const inverse=new Matrix4(), torso=new Matrix4(), neck=new Matrix4(), local=new Matrix4();
   const hinge=new Vector3(), delta=new Vector3();
   let modified=false;
@@ -153,11 +174,15 @@ export function createClinchPose(root,mesh) {
     modified=false;
   }
 
-  function update(pose) {
-    const grip=pose?.grip;
+  function update(grip) {
     if(!grip || !grip.weight || (grip.victim && !['hold','hook','break'].includes(grip.kind)))return;
     const w=grip.weight;
     sample(frame,grip);
+    if (grip.entry && grip.t<.125) {
+      sample(entering,grip.entry);
+      const blend=MathUtils.smoothstep(grip.t,0,.125);
+      for (let i=1;i<frame.length;i++) frame[i]=MathUtils.lerp(entering[i],frame[i],blend);
+    }
     root.updateWorldMatrix(true,true);
     inverse.copy(root.matrixWorld).invert();
     hinge.setFromMatrixPosition(hip.matrixWorld).applyMatrix4(inverse);

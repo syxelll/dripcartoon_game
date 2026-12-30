@@ -51,11 +51,12 @@ function samplePath(keys,t) {
   });
 }
 
-export function beginGrapple(a,b,floor,scale=1) {
+export function beginGrapple(a,b,floor,scale=1,entry=null) {
   if (!canThrow(a,b,floor)) return null;
   const facing=Math.sign(b.x-a.x) || a.facing;
   const unit=125*scale*facing;
   const start=a.x, initial=b.x-a.x;
+  const counter=b.grab;
   const anchor=inRing(start+GAP*unit)-GAP*unit;
   let kind='hold', t=0, hits=0, queued, original, landed=false, second=false;
   let escapeStart;
@@ -66,6 +67,15 @@ export function beginGrapple(a,b,floor,scale=1) {
   function pose(f,victim,weight=1) {
     f.throwPose={role:'block',time:.08,offsetX:0,blend:.11,
       grip:{kind,t,victim,weight,second}};
+    if (kind==='hold') {
+      const grip=f.throwPose.grip;
+      grip.regrip=hits>0;
+      const reach=victim ? counter : entry;
+      if (reach && !hits && t<.14) {
+        grip.entry=reach;
+        grip.weight=weight+(1-weight)*reach.weight;
+      }
+    }
   }
   for(const f of [a,b]) {
     f.facing=f===a?facing:-facing;
@@ -83,7 +93,7 @@ export function beginGrapple(a,b,floor,scale=1) {
     return {done:true,impact:null};
   }
   function startAction(next) {
-    if (next==='break') escapeStart={x:a.x,gap:b.x-a.x,weight:a.throwPose.grip.weight};
+    if (next==='break') escapeStart={x:a.x,gap:b.x-a.x,weight:b.throwPose.grip.weight};
     kind=next;
     second=kind==='hook' && hits===1;
     t=0;
@@ -97,8 +107,12 @@ export function beginGrapple(a,b,floor,scale=1) {
   // The mixer fades out Block_High, but its hand targets and bent spine
   // live outside the clip. Release those gradually as the next pose takes over.
   function retainGrip(f,end,from=0) {
-    if (t<end) f.throwPose.grip={kind:'hold',t:0,victim:f===b,weight:1-ease(t,from,end)};
-    else if (original) f.throwPose.grip=null;
+    // Wrists follow the outgoing hold only through the blend. The fingers
+    // keep their own grip / release arc while the Blender clip takes over.
+    const impact=original ? a.animationDurations.throw : throws[kind].contact;
+    f.throwPose.hands={kind,t,victim:f===b,weight:1-ease(t,impact,impact+.22)};
+    if (t<end) f.throwPose.grip={kind:'hold',t:0,retain:true,victim:f===b,weight:1-ease(t,from,end)};
+    else if (original) f.throwPose.grip={kind,t,weight:0,victim:f===b};
   }
   function hold() {
     const weight=hits?1:ease(t,0,.14);
@@ -120,7 +134,7 @@ export function beginGrapple(a,b,floor,scale=1) {
     a.x=inRing(inRing(x+gap)-gap);
     b.x=inRing(a.x+gap);
     const weight=(escapeStart.weight+(1-escapeStart.weight)*brace)*(1-ease(t,.115,.23));
-    pose(a,false,weight);
+    pose(a,false,entry ? 1-ease(t,.115,.23) : weight);
     pose(b,true,weight);
     if (t>=.23) return release();
   }
@@ -212,7 +226,10 @@ export function beginGrapple(a,b,floor,scale=1) {
     const prev=t;
     t+=dt;
     if (kind==='hold') hold();
-    else if (kind==='break') return escape() || {done:false};
+    else if (kind==='break') {
+      const result=escape();
+      return result || {done:false,pushOff:prev<.09 && t>=.09};
+    }
     else if (kind==='hook') {
       pose(a,false);
       pose(b,true);

@@ -3,15 +3,17 @@ import { GLTFLoader } from './vendor/loaders/GLTFLoader.js';
 import { clone } from './vendor/utils/SkeletonUtils.js';
 import {addRiderHead} from './rider-head.js';
 import {addRiderOutfit} from './rider-outfit.js';
-import {mountRider,RIDE_INTRO} from './rider-motion.js?v=motion1';
+import {mountRider,RIDE_INTRO} from './rider-motion.js?v=hands1';
 import {addSliderHead} from './slider-head.js?v=glide3';
 import {addSliderOutfit} from './slider-outfit.js?v=glide3';
-import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js?v=motion1';
+import {createSliderMotion,sliderClip,sliderSample,SLIDER_INTRO} from './slider-motion.js?v=hands1';
 import {wear} from './streetwear.js?v=store1';
 import {createArm} from './arm-pose.js';
-import {strikePhase, createStrikePose} from './strike-motion.js?v=motion1';
-import {createClinchPose} from './clinch-pose.js?v=motion1';
-import {createSweepPose} from './sweep-pose.js?v=motion1';
+import {strikePhase, createStrikePose} from './strike-motion.js?v=hands1';
+import {createGripStance} from './grip-stance.js?v=hands1';
+import {createGripHands} from './grip-hands.js?v=hands1';
+import {createClinchPose} from './clinch-pose.js?v=hands1';
+import {createSweepPose} from './sweep-pose.js?v=hands1';
 
 // Keep visual body size, movement and hit distances in the same world scale.
 export const FIGHTER_HEIGHT = 1.8;
@@ -333,6 +335,8 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
     const spit = id === 'bomzh' ? makeSpitPose(root,mesh) : null;
     const strike = createStrikePose(root,mesh);
     const clinch = createClinchPose(root,mesh);
+    const hands = createGripHands(root,mesh);
+    const stance = createGripStance(root,mesh);
     const sweep = createSweepPose(root,mesh,soles);
     const spine = mesh.getObjectByName('c_spine_01x');
     const centre = new THREE.Vector3(), target = new THREE.Vector3();
@@ -405,7 +409,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
         if (attack.type === 'punch') return mapping.punches[attack.comboIndex ?? 0];
         return mapping[attack.type];
       }
-      if (f.block) return mapping.block;
+      if (f.block || (f.grab && f.jumpPhase==='ground')) return mapping.block;
       if (f.stun > 0 && !f.hitBlocked) return f.hitType === 'mid' ? mapping.hitMid : mapping.hitHigh;
       if (f.y < floor || f.jumpPhase === 'prepare' || f.jumpPhase === 'land') return mapping.jump;
       if (f.crouching) return mapping.crouch;
@@ -446,12 +450,14 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
         pivot.rotation.set(0,Math.PI/2,0);
         carried=false;
       }
+      hands.restore();
       clinch.restore();
       sweep.restore();
       fitting?.restore();
       rider?.restore();
       slider?.restore();
       spit?.restore();
+      stance.restore();
       strike.restore();
       const inIntro = introTime != null && !!mapping.intro;
       const fresh = lastFighter !== f;
@@ -476,7 +482,7 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
         let duration = .12;
         if (fresh || inIntro) duration = 0;
         else if (reaction || f.throwPose) duration = f.throwPose?.blend ?? .045;
-        else if (striking || jumping || f.block) duration = .065;
+        else if (striking || jumping || f.block || f.grab) duration = .065;
         transition(next, duration);
         const loop = name === mapping.idle || walking;
         active.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
@@ -492,6 +498,10 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
       else if (f.throwPose) {
         active.paused = true;
         active.time = Math.min(duration, f.throwPose.time);
+      }
+      else if (f.grab && !jumping) {
+        active.paused=true;
+        active.time=Math.min(.08,f.grab.t);
       }
       else if (striking) {
         const attack = f.attack;
@@ -520,10 +530,13 @@ export async function loadCharacters(scene, ids = ['character1', 'bomzh']) {
           name === mapping.getup || name === mapping.finisher);
       }
       if (!inIntro) strike.update(f,name,distance);
+      const grip=f.throwPose?.grip ?? f.grab;
+      stance.update(grip);
       rider?.update(f,dt,floor,name,fresh,introTime);
       slider?.update(f,dt,name,fresh,introTime);
       sweep.update(f.throwPose);
-      clinch.update(f.throwPose);
+      clinch.update(grip);
+      hands.update(f.throwPose?.hands ?? grip);
       if (f.throwPose?.carry) carry(f.throwPose.carry);
       if (f.preview) fitting?.apply();
       coat?.update(f,dt,introTime);

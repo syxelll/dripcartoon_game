@@ -1,6 +1,6 @@
 import {ITEMS, GOALS, UNLOCKS} from './progression.js?v=store1';
 import {itemArt} from './item-art.js?v=store1';
-import {CHARACTER_ROSTER as roster} from './character.js?v=motion1';
+import {CHARACTER_ROSTER as roster} from './character.js?v=hands1';
 import {SUPERS} from './combo.js?v=store1';
 
 const $=id=>document.getElementById(id);
